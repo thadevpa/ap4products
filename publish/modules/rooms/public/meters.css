@@ -1,0 +1,56 @@
+/* Meter reading page: big touch targets for phones. */
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: #fff; padding: 6px 12px; }
+.seg button.on { background: var(--accent); color: #fff; }
+.progress { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 10px; font-size: 14px; }
+.progress .bar { flex: 1; min-width: 120px; height: 10px; background: #e6e9ef; border-radius: 6px; overflow: hidden; }
+.progress .bar i { display: block; height: 100%; background: var(--income); transition: width .3s; }
+.progress .only { margin: 0; display: flex; gap: 6px; align-items: center; color: var(--text); font-size: 13px; }
+.chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 8px; -webkit-overflow-scrolling: touch; }
+.chips button { flex: none; min-width: 48px; padding: 8px 10px; border-radius: 18px; font-weight: 600; background: #fff; }
+.chips button.done { background: var(--income-soft); color: var(--income); border-color: #b7dfc0; }
+.chips button.cur { outline: 3px solid var(--accent); outline-offset: 1px; }
+.mcard { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; max-width: 640px; }
+.mcard .rhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.mcard .rhead b { font-size: 26px; }
+.mcard .rhead .muted { font-size: 14px; }
+.mblock { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 10px; }
+.mblock h3 { margin: 0 0 8px; font-size: 17px; display: flex; gap: 8px; align-items: center; }
+.mblock h3 .spacer { flex: 1; }
+.mblock .prev { font-size: 14px; color: var(--muted); }
+.mblock .prev button { padding: 2px 8px; font-size: 12px; }
+.cam-row { display: flex; gap: 8px; margin: 10px 0; }
+.cam-row label { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 14px 10px; border-radius: 10px; cursor: pointer;
+  font-size: 16px; font-weight: 600; border: 1px solid var(--line-strong); background: #f7f9fc; color: var(--text); margin: 0; text-align: center; }
+.cam-row label.primary { background: var(--accent); color: #fff; border-color: var(--accent); flex: 2; }
+.cam-row input { display: none; }
+.read-row { display: flex; gap: 10px; align-items: center; }
+.read-row img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; flex: none; }
+.read-row input.val { flex: 1; min-width: 0; font-size: 30px; font-weight: 700; padding: 10px 12px; text-align: right; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+.read-row input.val.ai { background: #fff8e1; border-color: #e0b400; }
+.calc { margin-top: 6px; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.msg { margin-top: 8px; font-size: 14px; border-radius: 8px; padding: 8px 10px; display: none; }
+.msg.show { display: block; }
+.msg.info { background: #e8f0fe; color: #174ea6; }
+.msg.warn { background: var(--warn-soft); color: #7a5b00; }
+.msg.err { background: var(--expense-soft); color: var(--expense); }
+.busy { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.navbar { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 10px 0; background: rgba(244,246,249,.96); max-width: 640px; }
+.navbar .big { padding: 14px; font-size: 16px; border-radius: 10px; }
+.navbar .primary { flex: 1; }
+.photo-dlg { padding: 10px; max-width: 96vw; }
+.photo-dlg img { max-width: 92vw; max-height: 80vh; display: block; margin-bottom: 8px; }
+.photo-dlg button { width: 100%; }
+/* table view */
+table.meter input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+table.meter td { vertical-align: middle; }
+table.meter .grp { text-align: center; border-left: 2px solid var(--line-strong); }
+table.meter .bl { border-left: 2px solid var(--line-strong); }
+table.meter a.ph { text-decoration: none; margin-left: 4px; }
+tr.saved td:first-child { box-shadow: inset 3px 0 0 var(--income); }
+.neg { color: var(--expense); font-weight: 700; }
+@media (max-width: 700px) {
+  .page-title h1 { font-size: 17px; }
+  .mcard { padding: 10px; border-radius: 10px; }
+}

@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINE · AP4</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .wrap { max-width: 900px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+  .grid2 .full { grid-column: span 2; }
+  .grid2 input { width: 100%; box-sizing: border-box; }
+  .copy { display: flex; gap: 6px; }
+  .copy input { flex: 1; font-family: Consolas, monospace; font-size: 12px; }
+  ol li { margin-bottom: 4px; }
+  .ok { color: var(--income); font-weight: 600; }
+  .bad { color: var(--expense); font-weight: 600; }
+  td.err { color: var(--expense); font-size: 12px; }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="wrap">
+    <div class="page-title"><h1>เชื่อมต่อ LINE (Messaging API)</h1></div>
+
+    <div class="card">
+      <h2>สถานะ</h2>
+      <div id="status" class="muted">กำลังโหลด…</div>
+    </div>
+
+    <div class="card" id="testCard" hidden>
+      <h2>ทดสอบส่งข้อความ</h2>
+      <div id="testSend">
+        <div class="grid2">
+          <div class="full"><label>ส่งถึง (ลูกค้าที่ผูกไลน์แล้ว)</label><select id="testTo"></select></div>
+          <div class="full"><label>ข้อความ</label><textarea id="testText" rows="3" maxlength="5000" style="width:100%;box-sizing:border-box">ทดสอบข้อความจากระบบ AP4 ✅</textarea></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="primary" type="button" id="sendText">ส่งข้อความ</button>
+          <button type="button" id="sendDoc" title="การ์ดหน้าตาเดียวกับใบแจ้งหนี้/ใบเสร็จที่ส่งให้ลูกค้า ใช้ข้อมูลตัวอย่าง">ส่งการ์ดใบแจ้งหนี้ตัวอย่าง</button>
+          <span class="muted" id="testResult" style="align-self:center"></span>
+        </div>
+      </div>
+      <div id="testNone" class="muted" hidden>ยังไม่มีลูกค้าที่ผูกไลน์ — ผูกบัญชีไลน์ของตัวเองเพื่อทดสอบได้ที่ส่วนด้านล่าง</div>
+      <details id="linkBox" style="margin-top:12px">
+        <summary>ผูกบัญชีไลน์กับลูกค้า (เช่น บัญชีของตัวเองเพื่อทดสอบ)</summary>
+        <div class="grid2" style="margin-top:8px">
+          <div><label>ลูกค้า</label><input id="linkName" list="custList" placeholder="พิมพ์ชื่อลูกค้า"></div>
+          <div style="align-self:end"><button type="button" id="makeCode">สร้างรหัสผูก</button></div>
+        </div>
+        <div id="codeOut" style="margin-top:8px"></div>
+        <p class="muted" style="font-size:12px">ต้องตั้ง URL สาธารณะ (https) และเปิด Use webhook ที่ LINE ก่อน บอทจึงจะรับรหัสได้ · ถ้ายังไม่มีลูกค้าชื่อตัวเอง ให้เพิ่มที่หน้า "ลูกค้า" ก่อน</p>
+      </details>
+      <datalist id="custList"></datalist>
+    </div>
+
+    <form class="card" id="form" autocomplete="off">
+      <h2>ตั้งค่า (ผู้ดูแลระบบ)</h2>
+      <div class="grid2">
+        <div class="full"><label>Channel access token (long-lived)</label><input name="channel_access_token" type="password" placeholder="วางใหม่เพื่อเปลี่ยน · เว้นว่าง = ใช้ค่าเดิม"></div>
+        <div class="full"><label>Channel secret</label><input name="channel_secret" type="password" placeholder="วางใหม่เพื่อเปลี่ยน · เว้นว่าง = ใช้ค่าเดิม"></div>
+        <div class="full"><label>URL สาธารณะของระบบ (https) — ใช้รับ webhook และทำลิงก์ใบเสร็จ</label><input name="public_url" placeholder="https://ap4.example.com"></div>
+      </div>
+      <div class="actions" style="justify-content:flex-start"><button class="primary">บันทึกและตรวจสอบกับ LINE</button></div>
+      <p class="muted" style="font-size:12px">ค่าจะถูกเก็บในฐานข้อมูลกลาง (data/core.db) · token ต้องเป็นความลับ อย่าแชร์ให้คนอื่น</p>
+    </form>
+
+    <div class="card">
+      <h2>ขั้นตอนตั้งค่าครั้งแรก</h2>
+      <ol>
+        <li>สร้าง LINE Official Account ที่ <a href="https://manager.line.biz/" target="_blank">LINE Official Account Manager</a> แล้วเปิด <b>Messaging API</b> (ตั้งค่า › Messaging API)</li>
+        <li>เข้า <a href="https://developers.line.biz/console/" target="_blank">LINE Developers Console</a> › เลือก channel › แท็บ <b>Basic settings</b> คัดลอก <b>Channel secret</b> · แท็บ <b>Messaging API</b> กด Issue <b>Channel access token</b></li>
+        <li>เปิดระบบให้เข้าจากอินเทอร์เน็ตแบบ https (ดู <code>docs/LINE.md</code> — Cloudflare Tunnel) แล้วกรอก URL ด้านบน กดบันทึก</li>
+        <li>ที่แท็บ Messaging API ใน Console: วาง <b>Webhook URL</b> ด้านล่าง กด Verify และเปิด <b>Use webhook</b></li>
+        <li>ใน LINE Official Account Manager › ตั้งค่าการตอบกลับ: ปิด "ข้อความตอบกลับอัตโนมัติ" (ไม่งั้นบอทจะตอบซ้อน)</li>
+        <li>ผูกลูกค้า: หน้า <a href="/customers.html">ลูกค้า</a> หรือหน้าใบเสร็จ กด "ผูก LINE" → ส่งรหัสให้ลูกค้าพิมพ์ในแชทบอท</li>
+      </ol>
+      <label>Webhook URL</label>
+      <div class="copy"><input id="webhook" readonly><button type="button" id="copyHook">คัดลอก</button></div>
+    </div>
+
+    <div class="card" style="padding:0">
+      <h2 style="padding:14px 16px 0">ประวัติการส่งข้อความ</h2>
+      <table class="list"><thead><tr><th>เวลา</th><th>ลูกค้า</th><th>ประเภท</th><th>รายละเอียด</th><th>ผล</th></tr></thead><tbody id="log"></tbody></table>
+    </div>
+  </div>
+</main>
+<script type="module">
+import { mountShell, api, esc, toast } from '/shell.js';
+const { user } = await mountShell({ title: 'LINE' });
+const $ = s => document.getElementById(s);
+const form = $('form');
+const KIND = { receipt: 'ส่งเอกสาร', reminder: 'แจ้งค้างชำระ', arrears: 'แจ้งยอดค้างค่าเช่า', test: 'ทดสอบ', link: 'ผูกบัญชี' };
+
+function showStatus(s) {
+  $('status').innerHTML = `
+    <div>การเชื่อมต่อ: ${s.configured ? '<span class="ok">ตั้งค่าแล้ว</span>' : '<span class="bad">ยังไม่ได้ตั้งค่า</span>'}
+      ${s.bot_name ? ` · บอท <b>${esc(s.bot_name)}</b> (${esc(s.bot_basic_id)})` : ''}</div>
+    <div>URL สาธารณะ: ${s.public_url ? `${esc(s.public_url)} ${s.https ? '<span class="ok">https ✓</span>' : '<span class="bad">ต้องเป็น https</span>'}` : '<span class="bad">ยังไม่ได้ตั้ง</span>'}</div>
+    ${s.add_friend_url ? `<div>ลิงก์เพิ่มเพื่อน: <a href="${esc(s.add_friend_url)}" target="_blank">${esc(s.add_friend_url)}</a></div>` : ''}
+    <div>ลูกค้าที่ผูกไลน์แล้ว: <b>${s.linked}</b> คน</div>`;
+  $('webhook').value = s.webhook_url;
+}
+async function load() {
+  showStatus(await api('/api/line/status'));
+  const log = await api('/api/line/messages?limit=100');
+  $('log').innerHTML = log.map(m => `<tr><td style="white-space:nowrap">${esc(new Date(m.created_at.replace(' ', 'T') + 'Z').toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }))}</td><td>${esc(m.customer_name || '')}</td>
+    <td>${esc(KIND[m.kind] || m.kind)}</td><td>${esc(m.summary)}</td>
+    <td class="${m.status === 'ok' ? '' : 'err'}">${m.status === 'ok' ? '✓' : esc(m.error)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มี</td></tr>';
+}
+// ---------- test send (admin) ----------
+async function loadTest() {
+  $('testCard').hidden = false;
+  const linked = await api('/api/line/linked');
+  $('testTo').innerHTML = linked.map(c => `<option value="${c.id}">${esc(c.name)}${c.display_name ? ` (LINE: ${esc(c.display_name)})` : ''}</option>`).join('');
+  $('testSend').hidden = !linked.length;
+  $('testNone').hidden = !!linked.length;
+  if (!linked.length) $('linkBox').open = true;
+}
+async function sendTest(kind) {
+  const btns = [$('sendText'), $('sendDoc')];
+  btns.forEach(b => (b.disabled = true));
+  $('testResult').textContent = 'กำลังส่ง…';
+  try {
+    await api('/api/line/send-test', { method: 'POST', body: { customer_id: Number($('testTo').value), kind, text: $('testText').value } });
+    $('testResult').innerHTML = '<span class="ok">ส่งแล้ว ✓ ตรวจในแอป LINE ได้เลย</span>';
+  } catch (err) { $('testResult').innerHTML = `<span class="bad">${esc(err.message)}</span>`; }
+  btns.forEach(b => (b.disabled = false));
+  load();
+}
+$('sendText').onclick = () => sendTest('text');
+$('sendDoc').onclick = () => sendTest('doc');
+let customers = null;
+$('linkBox').addEventListener('toggle', async () => {
+  if (customers || !$('linkBox').open) return;
+  customers = await api('/api/customers?limit=2000');
+  $('custList').innerHTML = customers.map(c => `<option value="${esc(c.name)}">`).join('');
+});
+$('makeCode').onclick = async () => {
+  const c = customers?.find(x => x.name === $('linkName').value.trim());
+  if (!c) { toast('เลือกลูกค้าจากรายการ', true); return; }
+  try {
+    const r = await api(`/api/line/customers/${c.id}/link-code`, { method: 'POST' });
+    $('codeOut').innerHTML = `<div>1. เพิ่มเพื่อนบอท${r.bot_name ? ` <b>${esc(r.bot_name)}</b>` : ''}${r.add_friend_url ? ` — <a href="${esc(r.add_friend_url)}" target="_blank">${esc(r.add_friend_url)}</a>` : ''}</div>
+      <div>2. พิมพ์รหัสนี้ในแชทของบอท: <b style="font-size:22px;letter-spacing:3px">${esc(r.code)}</b></div>
+      <div class="muted" style="font-size:12px">บอทจะตอบว่าผูกสำเร็จ แล้วกด <a href="#" id="reloadTest">โหลดรายชื่อใหม่</a> เพื่อส่งทดสอบ</div>`;
+    $('reloadTest').onclick = e => { e.preventDefault(); loadTest(); load(); };
+  } catch (err) { toast(err.message, true); }
+};
+
+if (user.role !== 'admin') form.hidden = true;
+else {
+  const s = await api('/api/line/settings');
+  form.elements.public_url.value = s.public_url;
+  if (s.has_token) form.elements.channel_access_token.placeholder = '•••••••• (บันทึกไว้แล้ว) · วางใหม่เพื่อเปลี่ยน';
+  if (s.has_secret) form.elements.channel_secret.placeholder = '•••••••• (บันทึกไว้แล้ว) · วางใหม่เพื่อเปลี่ยน';
+  loadTest();
+}
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(form));
+  try {
+    showStatus(await api('/api/line/settings', { method: 'PUT', body }));
+    form.elements.channel_access_token.value = ''; form.elements.channel_secret.value = '';
+    toast('บันทึกแล้ว เชื่อมต่อ LINE สำเร็จ');
+    load();
+  } catch (err) { toast(err.message, true); }
+});
+$('copyHook').onclick = async () => { try { await navigator.clipboard.writeText($('webhook').value); toast('คัดลอกแล้ว'); } catch { $('webhook').select(); } };
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>สัญญาเช่ารถยนต์</title>
+<style>
+  @page { size: A4; margin: 18mm 18mm 16mm 22mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e9ecf1; color: #000; font-family: "TH Sarabun New", "Sarabun", "Leelawadee UI", Tahoma, sans-serif; font-size: 15px; line-height: 1.75; }
+  .toolbar { position: sticky; top: 0; z-index: 10; background: #263238; color: #fff; padding: 8px 16px; display: flex; gap: 10px; align-items: center; font-family: "Leelawadee UI", Tahoma, sans-serif; font-size: 14px; }
+  .toolbar button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 0; cursor: pointer; }
+  .toolbar .primary { background: #1a73e8; color: #fff; }
+  .toolbar .hint { opacity: .75; font-size: 12px; }
+  .page { width: 210mm; min-height: 297mm; margin: 12px auto; padding: 18mm 18mm 16mm 22mm; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+  h1 { text-align: center; font-size: 19px; margin: 0; line-height: 1.6; }
+  h2 { font-size: 15.5px; margin: 14px 0 2px; }
+  h3 { text-align: center; font-size: 16px; margin: 0 0 8px; }
+  p { margin: 3px 0; }
+  .ind { padding-left: 24px; }
+  .ind2 { padding-left: 48px; }
+  .f { color: #1a3fd8; font-weight: 600; border-bottom: 1px solid #000; padding: 0 6px; display: inline-block; min-width: 40px; text-align: center; line-height: 1.35; }
+  .b { border-bottom: 1px solid #000; display: inline-block; min-width: 90px; height: 1.1em; vertical-align: baseline; }
+  .sig { margin: 14px 0 0; }
+  .sig .line { display: inline-block; width: 200px; border-bottom: 1px solid #000; }
+  .sig .name { padding-left: 40px; }
+  table.grid { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; line-height: 1.4; }
+  table.grid th, table.grid td { border: 1px solid #000; padding: 4px 6px; vertical-align: top; text-align: left; }
+  table.grid th { background: #ddd; }
+  .chk { font-family: "Segoe UI Symbol", sans-serif; }
+  @media print {
+    body { background: #fff; }
+    .toolbar { display: none; }
+    .page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; page-break-after: always; break-after: page; }
+    .page:last-child { page-break-after: auto; break-after: auto; }
+    h2, .sig { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <button class="primary" onclick="print()">พิมพ์ / บันทึกเป็น PDF</button>
+  <a href="#" id="editLink" style="color:#fff">← กลับไปแก้ไข</a>
+  <span class="hint">ในหน้าต่างพิมพ์ เลือก Destination = "Save as PDF" · ปิด "Headers and footers"</span>
+</div>
+<div id="doc"></div>
+<script type="module" src="contract-print.js"></script>
+</body>
+</html>

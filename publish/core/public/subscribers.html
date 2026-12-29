@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ผู้สมัครใช้งาน · AP4</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+td .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+td.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#dlg { width: 520px; max-height: 92vh; overflow-y: auto; }
+.req { color: #7a5b00; }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="page-title"><h1>ผู้สมัครใช้งาน</h1><span class="spacer"></span><a href="/sales-settings.html">ตั้งค่าแพ็กเกจและราคา</a></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="card scroll-x" style="padding:0" id="list"></div>
+</main>
+<dialog id="dlg"><form method="dialog" id="df">
+  <h2 id="dt" style="margin-top:0"></h2><div id="info"></div>
+  <label>โมดูลที่ให้ใช้งาน</label><div id="mods"></div>
+  <div class="form-grid">
+    <div><label>รอบการชำระ</label><select name="cycle"><option value="month">รายเดือน</option><option value="year">รายปี</option></select></div>
+    <div><label>ราคาพิเศษ (บาท/เดือน)</label><input name="custom_price" inputmode="decimal" placeholder="ว่าง = ตามราคาตั้ง"></div>
+    <div class="full" id="trialBox"><label>ทดลองใช้ฟรี (วัน) นับจากวันนี้</label><input name="trial_days" inputmode="numeric"></div>
+    <div class="full" id="untilBox"><label>ใช้ได้ถึงวันที่</label><input name="paid_until" type="date"></div>
+  </div>
+  <div id="quote" style="margin-top:12px"></div>
+  <div class="actions"><button type="button" id="cancel">ยกเลิก</button><button class="primary" id="ok"></button></div>
+</form></dialog>
+<script type="module">
+import { mountShell, api, esc, toast } from '/shell.js';
+import { baht, day, stamp, CYCLE, quoteHtml, pickHtml, picked } from '/plan.js';
+await mountShell({ title: 'ผู้สมัครใช้งาน' });
+const $ = id => document.getElementById(id), df = $('df');
+let tenants = [], bills = [], conf, tab = location.hash.slice(1), cur;
+const modName = id => conf.modules.find(m => m.id === id)?.name || id;
+const names = l => l.map(modName).join(', ');
+const act = (a, id, label, cls = '') => `<button class="small ${cls}" data-act="${a}" data-id="${id}">${label}</button>`;
+const state = t => t.locked === 'suspended' ? `<span class="badge bad">ระงับ</span>${t.reason ? `<div class="muted">${esc(t.reason)}</div>` : ''}` : t.locked === 'expired' ? '<span class="badge bad">หมดอายุ</span>'
+  : t.trial ? '<span class="badge warn">ทดลองใช้</span>' : '<span class="badge on">ใช้งาน</span>';
+const who = t => `<b>${esc(t.name)}</b><div class="muted">รหัส ${esc(t.code)}<br>${esc(t.contact)} · ${esc(t.phone)}${t.email ? `<br>${esc(t.email)}` : ''}</div>`;
+const B = { unpaid: ['รอชำระ', 'warn'], review: ['รอตรวจสลิป', 'warn'], paid: ['ชำระแล้ว', 'on'] };
+
+const views = {
+  pending: () => [['ผู้สมัคร', 'โมดูลที่ขอ', 'ราคา', 'สมัครเมื่อ', ''], tenants.filter(t => t.status === 'pending').map(t => `<tr><td>${who(t)}${t.note ? `<div>“${esc(t.note)}”</div>` : ''}</td>
+    <td>${esc(names(t.modules))}<div class="muted">${CYCLE[t.cycle]}</div></td><td class="n">${baht(t.price.total)}</td><td>${stamp(t.created_at)}</td>
+    <td><div class="acts">${act('approve', t.id, 'ตรวจและอนุมัติ', 'primary')}${act('reject', t.id, 'ไม่อนุมัติ', 'danger')}</div></td></tr>`), 'ไม่มีใบสมัครที่รออนุมัติ'],
+  active: () => [['กิจการ', 'โมดูล', 'ผู้ใช้', 'ค่าบริการ', 'ใช้ได้ถึง', 'สถานะ', ''], tenants.filter(t => ['active', 'suspended'].includes(t.status)).sort((a, b) => !!b.req_modules - !!a.req_modules).map(t => `<tr><td>${who(t)}</td>
+    <td>${esc(names(t.modules))}${t.req_modules ? `<div class="req">ขอเปลี่ยนเป็น: ${esc(names(t.req_modules))} (${CYCLE[t.req_cycle]})</div>` : ''}</td><td>${t.users}</td>
+    <td class="n">${baht(t.price.total)}<div class="muted">${CYCLE[t.cycle]}${t.custom_price != null ? ' · พิเศษ' : ''}</div></td><td>${day(t.paid_until)}</td><td>${state(t)}</td>
+    <td><div class="acts">${t.req_modules ? act('edit', t.id, 'ดูคำขอเปลี่ยน', 'primary') + act('norequest', t.id, 'ไม่รับคำขอ') : act('edit', t.id, 'แก้ไข')}${act('pw', t.id, 'ตั้งรหัสผ่านใหม่')}
+      ${t.status === 'suspended' ? act('resume', t.id, 'เปิดใช้อีกครั้ง') : act('suspend', t.id, 'ระงับ', 'danger')}</div></td></tr>`), 'ยังไม่มีกิจการที่ใช้งาน'],
+  bills: () => [['เลขที่', 'กิจการ', 'รอบบริการ', 'ยอด', 'สถานะ', ''], [...bills].sort((a, b) => (b.status === 'review') - (a.status === 'review')).map(b => `<tr><td>${esc(b.no)}<div class="muted">${stamp(b.created_at)}</div></td><td>${esc(b.tenant)}</td>
+    <td>${day(b.period_start)} – ${day(b.period_end)}<div class="muted">${CYCLE[b.cycle]}</div></td><td class="n" title="${esc(b.lines.map(l => `${l.label} ${baht(l.amount)}`).join('\n'))}">${baht(b.total)}</td>
+    <td><span class="badge ${B[b.status][1]}">${B[b.status][0]}</span>${b.paid_at ? `<div class="muted">${stamp(b.paid_at)} โดย ${esc(b.confirmed_by)}</div>` : ''}${b.refused ? `<div class="muted">ไม่รับสลิป: ${esc(b.refused)}</div>` : ''}</td>
+    <td><div class="acts">${b.has_slip ? `<a href="/api/platform/bills/${b.id}/slip" target="_blank">ดูสลิป</a>` : ''}${b.status !== 'paid' ? act('confirm', b.id, 'ยืนยันรับเงิน', b.status === 'review' ? 'primary' : '') : ''}
+      ${b.status === 'review' ? act('refuse', b.id, 'ไม่รับสลิป', 'danger') : ''}${b.status === 'unpaid' ? act('reissue', b.id, 'ออกใหม่ตามราคาปัจจุบัน') : ''}</div></td></tr>`), 'ยังไม่มีบิล'],
+  rejected: () => [['ผู้สมัคร', 'เหตุผล', 'สมัครเมื่อ'], tenants.filter(t => t.status === 'rejected').map(t => `<tr><td>${who(t)}</td><td>${esc(t.reason)}</td><td>${stamp(t.created_at)}</td></tr>`), 'ไม่มีรายการ'],
+};
+function draw() {
+  const count = { pending: tenants.filter(t => t.status === 'pending').length, active: tenants.filter(t => t.req_modules).length, bills: bills.filter(b => b.status === 'review').length };
+  $('tabs').innerHTML = [['pending', 'รออนุมัติ'], ['active', 'ผู้ใช้งาน'], ['bills', 'บิลค่าบริการ'], ['rejected', 'ไม่อนุมัติ']]
+    .map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}${count[k] ? ` (${count[k]})` : ''}</button>`).join('');
+  const [head, rows, none] = views[tab]();
+  $('list').innerHTML = `<table class="list"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="muted">${none}</td></tr>`}</tbody></table>`;
+}
+async function load() {
+  tenants = await api('/api/platform/tenants');
+  [bills, conf] = await Promise.all([api('/api/platform/bills'), api('/api/platform/settings')]);
+  if (!views[tab]) tab = tenants.some(t => t.status === 'pending') ? 'pending' : bills.some(b => b.status === 'review') ? 'bills' : 'active';
+  draw();
+}
+$('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) { tab = t; history.replaceState(null, '', `#${t}`); draw(); } };
+
+async function quote() {
+  const q = new URLSearchParams({ modules: picked($('mods')), cycle: df.cycle.value, custom: df.custom_price.value, tenant: cur.id });
+  try { $('quote').innerHTML = quoteHtml(await api(`/api/platform/quote?${q}`), df.cycle.value); } catch (e) { toast(e.message, true); }
+}
+function open(t) {
+  cur = t;
+  const fresh = t.status === 'pending';
+  $('dt').textContent = fresh ? `อนุมัติ ${t.name}` : `แก้ไข ${t.name}`;
+  $('info').innerHTML = fresh ? `<p class="muted">${esc(t.contact)} · ${esc(t.phone)}${t.email ? ` · ${esc(t.email)}` : ''}<br>รหัสกิจการ ${esc(t.code)} · ผู้ดูแล ${esc(t.username)}</p>`
+    : t.req_modules ? '<p class="req">กรอกตามคำขอของกิจการแล้ว กดบันทึกเพื่ออนุมัติ</p>' : '';
+  const on = t.req_modules || t.modules, s = conf.settings;
+  $('mods').innerHTML = pickHtml(conf.modules.filter(m => s.modules[m.id]?.sell || on.includes(m.id) || t.modules.includes(m.id)).map(m => ({ ...m, description: '', monthly: s.modules[m.id]?.monthly })), on);
+  df.cycle.value = t.req_cycle || t.cycle; df.custom_price.value = t.custom_price ?? ''; df.trial_days.value = s.trial_days; df.paid_until.value = t.paid_until;
+  $('trialBox').hidden = !fresh; $('untilBox').hidden = fresh; $('ok').textContent = fresh ? 'อนุมัติและเปิดใช้งาน' : 'บันทึก';
+  $('dlg').showModal(); quote();
+}
+df.onchange = quote; $('cancel').onclick = () => $('dlg').close();
+df.onsubmit = async e => {
+  e.preventDefault(); $('ok').disabled = true;
+  const { cycle, custom_price, trial_days, paid_until } = Object.fromEntries(new FormData(df));
+  const body = { modules: picked($('mods')), cycle, custom_price };
+  try {
+    if (cur.status === 'pending') { await api(`/api/platform/tenants/${cur.id}/approve`, { method: 'POST', body: { ...body, trial_days } }); tab = 'active'; toast('อนุมัติแล้ว กิจการนี้เข้าสู่ระบบได้ทันที'); }
+    else { await api(`/api/platform/tenants/${cur.id}`, { method: 'PUT', body: { ...body, paid_until } }); toast('บันทึกแล้ว'); }
+    $('dlg').close(); await load();
+  } catch (er) { toast(er.message, true); }
+  $('ok').disabled = false;
+};
+$('list').onclick = async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const id = +b.dataset.id, a = b.dataset.act, t = tenants.find(x => x.id === id), T = `/api/platform/tenants/${id}`, L = `/api/platform/bills/${id}`;
+  const post = (url, body = {}) => api(url, { method: 'POST', body });
+  try {
+    if (a === 'approve' || a === 'edit') return open(t);
+    if (a === 'reject' || a === 'suspend') {
+      const why = prompt(a === 'reject' ? `ไม่อนุมัติ ${t.name} เหตุผล (เก็บไว้ดูเอง)` : `ระงับ ${t.name}? พนักงานของกิจการนี้จะใช้งานไม่ได้ เหตุผล (กิจการเห็นข้อความนี้)`); if (why == null) return;
+      await post(`${T}/${a}`, { reason: why });
+    }
+    if (a === 'resume') await post(`${T}/resume`);
+    if (a === 'norequest') { if (!confirm('ไม่รับคำขอเปลี่ยนแพ็กเกจนี้?')) return; await api(`${T}/request`, { method: 'DELETE' }); }
+    if (a === 'pw') { const p = prompt(`รหัสผ่านใหม่ของ ${t.username} (อย่างน้อย 8 ตัว)`); if (!p) return; await post(`${T}/password`, { password: p }); }
+    if (a === 'confirm') { const x = bills.find(y => y.id === id); if (!confirm(`ยืนยันว่าได้รับเงิน ${baht(x.total)} บาท จาก ${x.tenant} แล้ว?`)) return; await post(`${L}/confirm`); }
+    if (a === 'refuse') { const why = prompt('เหตุผลที่ไม่รับสลิป (กิจการเห็นข้อความนี้)'); if (why == null) return; await post(`${L}/refuse`, { reason: why }); }
+    if (a === 'reissue') await post(`${L}/reissue`);
+    toast('บันทึกแล้ว'); await load();
+  } catch (er) { toast(er.message, true); }
+};
+load();
+</script>
+</body>
+</html>

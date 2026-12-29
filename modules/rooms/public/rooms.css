@@ -1,0 +1,20 @@
+/* Room rental module styles (on top of /app.css). */
+.month-tabs { display: flex; gap: 2px; flex-wrap: wrap; margin-bottom: 10px; }
+.month-tabs a { padding: 6px 12px; border-radius: 6px 6px 0 0; background: #e9ecf1; color: var(--text); font-weight: 500; border-bottom: 2px solid transparent; }
+.month-tabs a:hover { background: #dde2ea; }
+.month-tabs a.active { background: #fff; color: var(--accent); border-bottom-color: var(--accent); font-weight: 700; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.toolbar-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 12px 0; }
+.toolbar-row label { margin: 0 0 2px; }
+.table-scroll { overflow-x: auto; }
+td .acts { display: flex; gap: 4px; flex-wrap: wrap; }
+td .acts button { white-space: nowrap; }
+.badge.late, .badge.void { background: var(--expense-soft); color: var(--expense); }
+.badge.wait { background: var(--warn-soft); color: #8a6d00; }
+.badge.day { background: #e8f0fe; color: #1a56c4; }
+.sgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; width: min(680px, 82vw); }
+.sgrid .full { grid-column: span 2; }
+.sgrid input, .sgrid select, .sgrid textarea { width: 100%; box-sizing: border-box; }
+.line-warn { background: var(--warn-soft); border: 1px solid #ecd77a; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 13px; }
+.bld-head td { background: #f1f4f8 !important; font-weight: 700; }

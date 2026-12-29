@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>รถ · รถเช่า</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="rental.css">
+</head>
+<body>
+<main id="app">
+  <div class="page-title">
+    <h1>รถ</h1>
+    <span class="status" id="status"></span>
+    <span class="spacer"></span>
+    <label style="margin:0"><input type="checkbox" id="showAll"> แสดงรถที่เลิกใช้</label>
+    <button class="primary" id="addBtn">+ เพิ่มรถ</button>
+  </div>
+  <div id="grid"></div>
+  <p class="hint">แก้ไขในตารางได้เลยเหมือน Excel · <b>ประเภทต้นทุน</b> ค่าเช่าช่วง = แถวสีเหลืองในตารางรายเดือน · ค่าเช่า/วันใช้เป็นค่าตั้งต้นเมื่อเลือกรถในแถวรายได้ · ลบรถที่มีประวัติแล้วจะเป็นการ "เลิกใช้" แทน · กด <b>รายละเอียด</b> เพื่อกรอกข้อมูลทะเบียน ประวัติต่อภาษี และประกัน/พ.ร.บ. · วันหมดอายุสีแดง = หมดแล้ว, สีเหลือง = เหลือไม่เกิน 30 วัน</p>
+</main>
+<script type="module">
+import { mountShell, api, esc, toast } from '/shell.js';
+import { Grid } from './grid.js';
+import { money } from './common.js';
+import { thaiDate } from './contract-fields.js';
+await mountShell({ title: 'รถ' });
+const API = '/api/m/rental';
+const statusEl = document.getElementById('status');
+let cars = [];
+const showAll = document.getElementById('showAll');
+const visible = () => cars.filter(c => showAll.checked || c.active);
+// latest expiry date (Thai short date), red when expired, yellow within 30 days
+const expiry = (key, title) => ({
+  key, title, type: 'readonly', width: 84,
+  raw: r => r[key] ?? '', copy: r => r[key] ?? '',
+  display: r => {
+    if (!r[key]) return '';
+    const d = Math.round((new Date(r[key] + 'T00:00:00') - new Date(new Date().toDateString())) / 864e5);
+    const color = d < 0 ? 'var(--expense)' : d <= 30 ? '#b8860b' : 'inherit';
+    return `<span style="color:${color};font-weight:${d <= 30 ? 700 : 400}" title="${d < 0 ? 'หมดอายุแล้ว' : 'เหลือ ' + d + ' วัน'}">${thaiDate(r[key])}</span>`;
+  },
+});
+const text = (key, title, width) => ({ key, title, type: 'text', width, raw: r => r[key] ?? '', display: r => esc(r[key] ?? '') });
+const grid = new Grid(document.getElementById('grid'), {
+  emptyText: 'ยังไม่มีรถ',
+  rowClass: r => (r.cost_type === 'ค่าเช่าช่วง' ? 'sublease' : ''),
+  columns: [
+    { key: 'sort', title: 'ลำดับ', type: 'number', width: 50, align: 'right', raw: r => r.sort, display: r => r.sort },
+    text('code', 'รหัส', 80), text('name', 'ชื่อเรียก', 180), text('brand', 'ยี่ห้อ', 80), text('model', 'รุ่น', 120),
+    text('reg_year', 'ปีจด', 56), text('plate', 'ทะเบียน', 90), text('vin', 'เลขตัวถัง', 150), text('partner', 'หุ้นส่วน/เจ้าของ', 100),
+    { key: 'cost_type', title: 'ประเภทต้นทุน', type: 'select', width: 110, raw: r => r.cost_type, options: () => [{ value: 'ค่างวด', label: 'ค่างวด' }, { value: 'ค่าเช่าช่วง', label: 'ค่าเช่าช่วง' }] },
+    { key: 'default_rate', title: 'ค่าเช่า/วัน', type: 'number', width: 80, align: 'right', raw: r => r.default_rate ?? '', display: r => money(r.default_rate) },
+    { key: 'active', title: 'ใช้งาน', type: 'bool', width: 56, raw: r => !!r.active },
+    expiry('tax_expiry', 'ภาษีหมด'), expiry('ins_expiry', 'ประกันหมด'), expiry('act_expiry', 'พ.ร.บ.หมด'),
+    text('note', 'หมายเหตุ', 160),
+    { key: 'act', title: '', type: 'action', width: 112, display: () => '<button class="small" data-action="detail" title="รายละเอียด ภาษี ประกัน">รายละเอียด</button> <button class="icon-btn del" data-action="delete" title="ลบ">✕</button>' },
+  ],
+  onChange: async changes => {
+    const byId = new Map();
+    for (const { row, col, value } of changes) {
+      const b = byId.get(row) || { ...row };
+      b[col.key] = col.type === 'bool' ? !!value : value;
+      byId.set(row, b);
+    }
+    statusEl.textContent = 'กำลังบันทึก…';
+    try {
+      for (const [row, body] of byId) Object.assign(row, await api(`${API}/cars/${row.id}`, { method: 'PUT', body }));
+      statusEl.textContent = 'บันทึกแล้ว ✓';
+    } catch (e) { toast(e.message, true); statusEl.textContent = ''; }
+    grid.setRows(visible());
+  },
+  onAction: async (act, row) => {
+    if (act === 'detail') { location.href = `car.html?id=${row.id}`; return; }
+    if (!confirm(`ลบรถ "${row.name}"?`)) return;
+    const r = await api(`${API}/cars/${row.id}`, { method: 'DELETE' });
+    toast(r.deactivated ? 'รถนี้มีประวัติแล้ว จึงตั้งเป็นเลิกใช้แทน' : 'ลบแล้ว');
+    load();
+  },
+});
+async function load() { cars = await api(`${API}/cars`); grid.setRows(visible()); }
+showAll.onchange = () => grid.setRows(visible());
+document.getElementById('addBtn').onclick = () => { location.href = 'car.html'; };
+load();
+</script>
+</body>
+</html>

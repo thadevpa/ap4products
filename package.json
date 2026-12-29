@@ -1,0 +1,21 @@
+{
+    "name": "ap4",
+    "version": "1.0.0",
+    "description": "AP4 core + plug-in modules (rental car income/expense)",
+    "main": "server.js",
+    "scripts": {
+        "start": "node server.js",
+        "dev": "node --watch server.js",
+        "import:rental": "node modules/rental/import-excel.js"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "type": "commonjs",
+    "dependencies": {
+        "@anthropic-ai/sdk": "^1.20.0",
+        "exceljs": "^4.4.0",
+        "express": "^5.3.0",
+        "zod": "^4.6.7"
+    }
+}
