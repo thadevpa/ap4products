@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);CS8603;CS8600;CS8604</NoWarn>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Ap4.Server</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ap4.Core\Ap4.Core.csproj" />
+    <ProjectReference Include="..\Ap4.Rental\Ap4.Rental.csproj" Condition="'$(CoreOnly)' != 'true'" />
+    <ProjectReference Include="..\Ap4.Rooms\Ap4.Rooms.csproj" Condition="'$(CoreOnly)' != 'true'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.*" />
+  </ItemGroup>
+
+  <!-- The web pages (unchanged frontend) are copied next to the app, keeping the repo layout:
+       core/public/** and modules/<id>/public/** -->
+  <ItemGroup>
+    <Content Include="..\..\core\public\**\*" Link="core\public\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\modules\*\public\**\*" Link="modules\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The app loads every Ap4.*.dll next to it: drop the module that was merged into Ap4.Rental -->
+  <Target Name="RemoveOldModules" AfterTargets="Build">
+    <Delete Files="$(OutDir)Ap4.Tax.dll;$(OutDir)Ap4.Tax.pdb" ContinueOnError="true" />
+    <RemoveDir Directories="$(OutDir)modules\tax" ContinueOnError="true" />
+  </Target>
+
+</Project>

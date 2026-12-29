@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>เข้าสู่ระบบ · AP4</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="login-wrap">
+  <form class="login-box" id="f">
+    <h1 id="h">เข้าสู่ระบบ</h1>
+    <p class="muted" id="sub">AP4 ระบบบันทึกรายได้รายจ่าย</p>
+    <div id="nameRow" hidden><input name="display_name" placeholder="ชื่อที่แสดง"></div>
+    <input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required autofocus>
+    <input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required>
+    <div class="err" id="err"></div>
+    <button class="primary" id="btn">เข้าสู่ระบบ</button>
+  </form>
+</div>
+<script type="module">
+import { api } from '/shell.js';
+const f = document.getElementById('f'), err = document.getElementById('err');
+const next = new URLSearchParams(location.search).get('next');
+const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+const st = await api('/api/auth/status');
+if (st.user) location.href = dest;
+if (st.needsSetup) {
+  document.getElementById('h').textContent = 'ตั้งค่าครั้งแรก';
+  document.getElementById('sub').textContent = 'สร้างบัญชีผู้ดูแลระบบคนแรก';
+  document.getElementById('nameRow').hidden = false;
+  document.getElementById('btn').textContent = 'สร้างบัญชีผู้ดูแล';
+  f.password.autocomplete = 'new-password';
+}
+f.onsubmit = async e => {
+  e.preventDefault(); err.textContent = '';
+  const body = Object.fromEntries(new FormData(f));
+  try {
+    await api(st.needsSetup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body });
+    location.href = dest;
+  } catch (e2) { err.textContent = e2.message; }
+};
+</script>
+</body>
+</html>

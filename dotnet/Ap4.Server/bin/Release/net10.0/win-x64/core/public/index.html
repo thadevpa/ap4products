@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AP4</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main id="app">
+  <div class="page-title"><h1>หน้าแรก</h1></div>
+  <div class="grid-cards" id="cards"></div>
+</main>
+<script type="module">
+import { mountShell, esc } from '/shell.js';
+const { modules } = await mountShell({ title: 'หน้าแรก' });
+document.getElementById('cards').innerHTML =
+  modules.flatMap(m => m.menu.map(i => `
+    <a class="mod-card" href="/m/${m.id}/${i.path}">
+      <div class="icon">${esc(m.icon)}</div>
+      <div class="name">${esc(i.label)}</div>
+      <div class="muted">${esc(m.name)}</div>
+    </a>`)).join('') +
+  `<a class="mod-card" href="/customers.html"><div class="icon">👥</div><div class="name">ลูกค้า</div><div class="muted">ข้อมูลกลาง ใช้ร่วมทุกโมดูล</div></a>`;
+</script>
+</body>
+</html>

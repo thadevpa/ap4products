@@ -1,0 +1,15 @@
+D:\Company\ap4\dotnet\Ap4.Rental\bin\Release\net10.0\Ap4.Rental.deps.json
+D:\Company\ap4\dotnet\Ap4.Rental\bin\Release\net10.0\Ap4.Rental.dll
+D:\Company\ap4\dotnet\Ap4.Rental\bin\Release\net10.0\Ap4.Rental.pdb
+D:\Company\ap4\dotnet\Ap4.Rental\bin\Release\net10.0\Ap4.Core.dll
+D:\Company\ap4\dotnet\Ap4.Rental\bin\Release\net10.0\Ap4.Core.pdb
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.csproj.AssemblyReference.cache
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.GeneratedMSBuildEditorConfig.editorconfig
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.AssemblyInfoInputs.cache
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.AssemblyInfo.cs
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.csproj.CoreCompileInputs.cache
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.csproj.Up2Date
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.dll
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\refint\Ap4.Rental.dll
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\Ap4.Rental.pdb
+D:\Company\ap4\dotnet\Ap4.Rental\obj\Release\net10.0\ref\Ap4.Rental.dll

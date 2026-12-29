@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Ap4.Core/Ap4.Core.csproj" />
+  <Project Path="Ap4.Rental/Ap4.Rental.csproj" />
+  <Project Path="Ap4.Rooms/Ap4.Rooms.csproj" />
+  <Project Path="Ap4.Server/Ap4.Server.csproj" />
+</Solution>

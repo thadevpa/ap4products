@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>สรุปค้างค่าเช่า · รถเช่า</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="rental.css">
+<style>
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: var(--card, #fff); border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px 14px; }
+  .kpi .l { font-size: 12px; color: var(--muted, #6b7280); }
+  .kpi .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .kpi .v.bad { color: var(--expense); }
+  .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .filters input[type=search] { min-width: 220px; }
+  td.nw { white-space: nowrap; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  tr.sev2 td:first-child { box-shadow: inset 4px 0 0 #f59e0b; }
+  tr.sev3 td:first-child { box-shadow: inset 4px 0 0 var(--expense); }
+  tfoot td { font-weight: 700; border-top: 2px solid var(--line, #e5e7eb); }
+  .print-head { display: none; }
+  @media (max-width: 800px) { .kpis { grid-template-columns: 1fr 1fr; } }
+  @media print {
+    .filters, .no-print, header, nav, aside { display: none !important; }
+    .print-head { display: block; margin-bottom: 8px; }
+    .kpi { border: 1px solid #999; }
+  }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="page-title">
+    <h1>สรุปค้างค่าเช่ารถ</h1>
+    <span class="bal-note" id="asOf"></span>
+    <span class="spacer"></span>
+    <button class="no-print" id="csvBtn">ดาวน์โหลด CSV</button>
+    <button class="no-print" onclick="print()">พิมพ์</button>
+  </div>
+  <div class="print-head" id="printHead"></div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="l">ยอดค้างรวม</div><div class="v bad" id="kTotal">-</div></div>
+    <div class="kpi"><div class="l">สัญญาที่ค้าง</div><div class="v" id="kCount">-</div></div>
+    <div class="kpi"><div class="l">ค้างเกิน 7 วัน</div><div class="v bad" id="kLate">-</div></div>
+    <div class="kpi"><div class="l">จ่ายล่วงหน้ารวม</div><div class="v" id="kAhead">-</div></div>
+  </div>
+
+  <div class="filters">
+    <input type="search" id="q" placeholder="ค้นหา ผู้เช่า / รถ / เลขสัญญา / เบอร์โทร">
+    <select id="fKind"><option value="">ทุกประเภทสัญญา</option><option value="rent">เช่าปกติ</option><option value="own">เช่าได้รถ</option></select>
+    <select id="fShow">
+      <option value="owing">เฉพาะที่ค้าง</option>
+      <option value="late">ค้างเกิน 7 วัน</option>
+      <option value="all">ทุกสัญญา (รวมไม่ค้าง/จ่ายล่วงหน้า)</option>
+    </select>
+    <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="fEnded" checked> รวมสัญญาที่สิ้นสุด/ยกเลิกแล้ว</label>
+    <span class="bal-note">แถบซ้ายสีส้ม = ค้าง 4–7 วัน · สีแดง = ค้างเกิน 7 วัน</span>
+  </div>
+
+  <div class="card" style="padding:0;overflow:auto">
+    <table class="list">
+      <thead><tr>
+        <th>รถ</th><th>ผู้เช่า</th><th>โทร</th><th>ประเภท</th><th>สถานะ</th>
+        <th class="n">ค่าเช่า/วัน</th><th class="n">ต้องชำระถึงวันนี้</th><th class="n">ชำระแล้ว</th><th class="n">ค้าง</th><th class="n">≈ วัน</th>
+        <th>จ่ายล่าสุด</th><th>สัญญา</th><th class="no-print"></th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan="13" class="muted">กำลังโหลด…</td></tr></tbody>
+      <tfoot id="foot"></tfoot>
+    </table>
+  </div>
+  <p class="bal-note">คิดจากสัญญาเช่า (ค่าเช่าต่อวัน × จำนวนวันตั้งแต่วันเริ่มเช่าถึงวันนี้ ไม่นับวันที่ใส่ - ศ ฟ) เทียบกับเงินที่บันทึกในหน้าบันทึกรายเดือนของรถคันนั้น · สัญญาที่ยกเลิกหยุดคิดหลังวันที่ยกเลิก</p>
+</main>
+<script type="module">
+import { mountShell, api, esc } from '/shell.js';
+import { money, CONTRACT_KINDS, progressHtml, balanceDetail } from './common.js';
+await mountShell({ title: 'สรุปค้างค่าเช่า' });
+const $ = s => document.getElementById(s);
+const STATUS = { active: 'มีผล', closed: 'สิ้นสุด', cancelled: 'ยกเลิก' };
+const thd = s => (s ? s.split('-').reverse().join('/') : '-');
+const today = new Date();
+const asOf = today.toLocaleDateString('th-TH', { dateStyle: 'long' });
+$('asOf').textContent = `ณ วันที่ ${asOf}`;
+$('printHead').innerHTML = `<b>สรุปค้างค่าเช่ารถ</b> ณ วันที่ ${esc(asOf)}`;
+
+const raw = await api('/api/m/rental/contracts/balances?all=1');
+const all = raw.filter(c => c.balance && !c.balance.missing);
+const missing = raw.length - all.length;
+const daysSince = iso => (iso ? Math.floor((today - new Date(iso + 'T00:00:00')) / 864e5) : null);
+const sev = b => (b.outstanding <= 0 ? 0 : b.outstanding_days > 7 ? 3 : b.outstanding_days > 3 ? 2 : 1);
+
+// KPIs over everything (not the filters)
+const owing = all.filter(c => c.balance.outstanding > 0);
+$('kTotal').textContent = money(owing.reduce((s, c) => s + c.balance.outstanding, 0)) + ' บาท';
+$('kCount').textContent = `${owing.length} สัญญา`;
+const late = owing.filter(c => c.balance.outstanding_days > 7);
+$('kLate').textContent = `${late.length} สัญญา · ${money(late.reduce((s, c) => s + c.balance.outstanding, 0))}`;
+$('kAhead').textContent = money(all.filter(c => c.balance.outstanding < 0).reduce((s, c) => s - c.balance.outstanding, 0)) + ' บาท';
+
+let shown = [];
+function render() {
+  const q = $('q').value.trim().toLowerCase(), kind = $('fKind').value, show = $('fShow').value, ended = $('fEnded').checked;
+  shown = all.filter(c => {
+    const b = c.balance;
+    if (kind && b.kind !== kind) return false;
+    if (show === 'owing' && !(b.outstanding > 0)) return false;
+    if (show === 'late' && !(b.outstanding > 0 && b.outstanding_days > 7)) return false;
+    if (!ended && c.status !== 'active') return false;
+    const qd = q.replace(/\D/g, '');
+    if (q && ![c.tenant_name, c.car_name, c.contract_no, c.tenant_phone].some(x => (x || '').toLowerCase().includes(q))
+      && !(qd.length >= 3 && (c.tenant_phone || '').replace(/\D/g, '').includes(qd))) return false;
+    return true;
+  }).sort((a, b) => b.balance.outstanding - a.balance.outstanding);
+
+  $('rows').innerHTML = shown.map(c => {
+    const b = c.balance, since = daysSince(b.last_paid_date);
+    return `<tr class="sev${sev(b)}" title="${esc(balanceDetail(b))}">
+      <td class="nw">${c.car_id ? `<a href="car.html?id=${c.car_id}">${esc(c.car_name || '')}</a>` : '-'}</td>
+      <td>${esc(c.tenant_name || '-')}</td>
+      <td class="nw">${c.tenant_phone ? `<a href="tel:${esc(c.tenant_phone)}">${esc(c.tenant_phone)}</a>` : ''}</td>
+      <td>${CONTRACT_KINDS[b.kind] || ''}</td>
+      <td>${esc(STATUS[c.status] || c.status)}<div>${progressHtml(b)}</div></td>
+      <td class="n">${money(b.rate)}</td><td class="n">${money(b.due)}</td><td class="n">${money(b.paid)}</td>
+      <td class="n">${b.outstanding > 0 ? `<b style="color:var(--expense)">${money(b.outstanding)}</b>` : b.outstanding < 0 ? `<span style="color:var(--income)">+${money(-b.outstanding)}</span>` : '0'}</td>
+      <td class="n">${b.outstanding > 0 ? b.outstanding_days : ''}</td>
+      <td style="white-space:nowrap">${thd(b.last_paid_date)}${since != null ? `<div class="bal-note">${since} วันก่อน</div>` : '<div class="bal-note">ยังไม่เคยจ่าย</div>'}</td>
+      <td>${esc(c.contract_no || '#' + c.id)}</td>
+      <td class="no-print"><a href="contract.html?id=${c.id}"><button class="small">เปิดสัญญา</button></a></td></tr>`;
+  }).join('') || '<tr><td colspan="13" class="muted">ไม่มีรายการ</td></tr>';
+
+  const sum = k => shown.reduce((s, c) => s + c.balance[k], 0);
+  const out = shown.reduce((s, c) => s + Math.max(0, c.balance.outstanding), 0);
+  $('foot').innerHTML = shown.length ? `<tr><td colspan="6">รวม ${shown.length} สัญญา</td>
+    <td class="n">${money(sum('due'))}</td><td class="n">${money(sum('paid'))}</td><td class="n" style="color:var(--expense)">${money(out)}</td><td colspan="4"></td></tr>` : '';
+  if (missing) $('foot').innerHTML += `<tr><td colspan="13" class="bal-note" style="font-weight:400">มี ${missing} สัญญาที่ข้อมูลไม่ครบ (รถ / วันเริ่มเช่า / ค่าเช่าต่อวัน) จึงคำนวณยอดค้างไม่ได้ — ดูที่หน้าสัญญาเช่า</td></tr>`;
+}
+['q', 'fKind', 'fShow', 'fEnded'].forEach(id => $(id).addEventListener('input', render));
+render();
+
+$('csvBtn').onclick = () => {
+  const head = ['รถ', 'ผู้เช่า', 'โทร', 'ประเภท', 'สถานะ', 'ค่าเช่า/วัน', 'ต้องชำระถึงวันนี้', 'ชำระแล้ว', 'ค้าง', 'ค้าง(วัน)', 'จ่ายล่าสุด', 'เลขสัญญา'];
+  const rows = shown.map(c => { const b = c.balance; return [c.car_name, c.tenant_name, c.tenant_phone, CONTRACT_KINDS[b.kind], STATUS[c.status] || c.status, b.rate, b.due, b.paid, b.outstanding, b.outstanding > 0 ? b.outstanding_days : '', b.last_paid_date || '', c.contract_no]; });
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })), download: `ค้างค่าเช่า-${new Date().toISOString().slice(0, 10)}.csv` });
+  a.click(); URL.revokeObjectURL(a.href);
+};
+</script>
+</body>
+</html>

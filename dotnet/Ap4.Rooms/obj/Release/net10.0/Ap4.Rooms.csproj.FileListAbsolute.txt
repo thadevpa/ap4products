@@ -1,0 +1,15 @@
+D:\Company\ap4\dotnet\Ap4.Rooms\bin\Release\net10.0\Ap4.Rooms.deps.json
+D:\Company\ap4\dotnet\Ap4.Rooms\bin\Release\net10.0\Ap4.Rooms.dll
+D:\Company\ap4\dotnet\Ap4.Rooms\bin\Release\net10.0\Ap4.Rooms.pdb
+D:\Company\ap4\dotnet\Ap4.Rooms\bin\Release\net10.0\Ap4.Core.dll
+D:\Company\ap4\dotnet\Ap4.Rooms\bin\Release\net10.0\Ap4.Core.pdb
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.csproj.AssemblyReference.cache
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.GeneratedMSBuildEditorConfig.editorconfig
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.AssemblyInfoInputs.cache
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.AssemblyInfo.cs
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.csproj.CoreCompileInputs.cache
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.csproj.Up2Date
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.dll
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\refint\Ap4.Rooms.dll
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\Ap4.Rooms.pdb
+D:\Company\ap4\dotnet\Ap4.Rooms\obj\Release\net10.0\ref\Ap4.Rooms.dll

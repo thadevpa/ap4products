@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ใบเสร็จ · รถเช่า</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="rental.css">
+<style>
+  .toolbar-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 12px 0; }
+  .toolbar-row label { margin: 0 0 2px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.void td { color: var(--muted); text-decoration: line-through; }
+  .sgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; width: min(640px, 80vw); }
+  .sgrid .full { grid-column: span 2; }
+  .sgrid input, .sgrid select, .sgrid textarea { width: 100%; box-sizing: border-box; }
+  .img-pick { display: flex; gap: 8px; align-items: center; }
+  .img-pick img { max-height: 48px; max-width: 120px; border: 1px solid var(--line); border-radius: 4px; }
+  .badge.void, .badge.late { background: var(--expense-soft); color: var(--expense); }
+  .badge.wait { background: var(--warn-soft); color: #8a6d00; }
+  .overdue { border-color: #f3b5b0; background: #fff7f6; }
+  .overdue h2 { color: var(--expense); display: flex; gap: 10px; align-items: center; }
+  .overdue h2 .spacer { flex: 1; }
+  td .acts { display: flex; gap: 4px; flex-wrap: wrap; }
+  td .acts button, td button.small { white-space: nowrap; }
+  .od-scroll { max-height: 260px; overflow: auto; }
+  .od-scroll th { position: sticky; top: 0; z-index: 1; }
+  .od-scroll td, .od-scroll th { white-space: nowrap; }
+  .table-scroll { overflow-x: auto; }
+  .line-warn { background: var(--warn-soft); border: 1px solid #ecd77a; border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="page-title">
+    <h1 id="title">ใบแจ้งหนี้/ใบเสร็จรับเงิน</h1>
+    <span id="yearBox"></span>
+    <span class="spacer"></span>
+    <button id="settingsBtn">ตั้งค่าหัวเอกสาร</button>
+  </div>
+  <div id="lineWarn"></div>
+  <div class="card overdue" id="overdueCard" hidden>
+    <h2>ค้างชำระ <span id="overdueSum"></span><span class="spacer"></span>
+      <button class="small primary" id="remindAllBtn">แจ้งเตือนทางไลน์ทั้งหมด</button></h2>
+    <div class="od-scroll"><table class="list"><thead><tr><th>เลขที่</th><th>ลูกค้า</th><th>ครบกำหนด</th><th class="num">เกิน (วัน)</th><th class="num">ยอด</th><th>LINE</th><th>แจ้งล่าสุด</th><th></th></tr></thead>
+    <tbody id="overdueRows"></tbody></table></div>
+  </div>
+  <div id="tabs"></div>
+
+  <div class="toolbar-row">
+    <div><label for="issueDate">วันที่ออกใบเสร็จ</label><input type="date" id="issueDate"></div>
+    <button class="primary" id="genBtn">สร้างใบเสร็จทั้งเดือน</button>
+    <button id="printAllBtn">พิมพ์ทั้งเดือน / PDF</button>
+    <button id="lineAllBtn">ส่งทางไลน์ทั้งเดือน</button>
+    <span class="muted" id="nextNo"></span>
+  </div>
+
+  <div class="card table-scroll" style="padding:0">
+    <table class="list">
+      <thead><tr><th><input type="checkbox" id="chkAll" title="เลือกทั้งหมด"></th><th>รถ</th><th>ผู้เช่า</th><th class="num">วัน</th><th class="num">ค่าเช่า/วัน</th><th class="num">รายได้เดือนนี้</th><th>ใบเสร็จ</th><th>ชำระ</th><th>LINE</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+      <tfoot><tr><td></td><td colspan="4"><button class="small" id="genSelBtn">สร้างเฉพาะที่เลือก</button></td><td class="num" id="sumIncome"></td><td colspan="4"></td></tr></tfoot>
+    </table>
+  </div>
+  <p class="hint muted">ใบใหม่จะเป็น "รอชำระ" (ใบแจ้งหนี้) จนกด <b>รับเงินแล้ว</b> · เลยวันครบกำหนดแล้วยังไม่รับเงิน = ค้างชำระ · ปุ่ม <b>ส่ง LINE</b> ส่งเอกสารพร้อมลิงก์เปิดดู/บันทึก PDF ให้ลูกค้าที่ผูกไลน์แล้ว<br>ใบเสร็จสร้างจากยอดในหน้า "บันทึกรายเดือน" (1 แถว = 1 ใบ) จำนวนวันคือวันที่มียอด ราคาต่อหน่วยคือค่าเช่า/วัน ยอดวันที่ไม่ตรงค่าเช่าแยกเป็นบรรทัดเพิ่ม — แก้ไขรายการได้ก่อนพิมพ์</p>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="sform">
+    <h2 style="margin-top:0">ตั้งค่าหัวเอกสาร</h2>
+    <div class="sgrid">
+      <div class="full"><label>ชื่อกิจการ</label><input name="company_name"></div>
+      <div class="full"><label>ที่อยู่</label><input name="company_address"></div>
+      <div><label>เบอร์มือถือ</label><input name="company_phone"></div>
+      <div><label>เลขผู้เสียภาษี (ถ้ามี)</label><input name="company_tax_id"></div>
+      <div><label>สาขา (ถ้ามี)</label><input name="company_branch" placeholder="สำนักงานใหญ่"></div>
+      <div><label>ผู้ขาย</label><input name="seller"></div>
+      <div><label>คำนำหน้าเลขที่</label><input name="prefix"></div>
+      <div><label>จำนวนหลักเลขรัน</label><input name="run_digits" type="number" min="1" max="6"></div>
+      <div class="full muted" style="font-size:12px">รูปแบบเลขที่: คำนำหน้า + ปี ค.ศ. + เดือน + เลขรัน (เริ่ม 001 ใหม่ทุกเดือน) เช่น INV202611001 = ใบแรกของค่าเช่าเดือน พ.ย. 2026</div>
+      <div><label>สาขาลูกค้า (ค่าเริ่มต้น)</label><input name="customer_branch"></div>
+      <div><label>วิธีรับเงิน (ค่าเริ่มต้น)</label><select name="pay_method"><option></option><option>เงินสด</option><option>เช็ค</option><option>โอนเงิน</option><option>บัตรเครดิต</option></select></div>
+      <div><label>ธนาคาร (ค่าเริ่มต้น)</label><input name="pay_bank" placeholder="กสิกรไทย จำกัด (มหาชน)"></div>
+      <div><label>เลขที่บัญชีรับโอน (แสดงในไลน์)</label><input name="pay_account_no"></div>
+      <div><label>ชื่อบัญชี</label><input name="pay_account_name"></div>
+      <div><label>ครบกำหนดชำระหลังวันออกใบ (วัน)</label><input name="due_days" type="number" min="0" max="90"></div>
+      <div><label>ใบใหม่</label><select name="default_paid"><option value="false">รอชำระ (ใบแจ้งหนี้)</option><option value="true">รับเงินแล้ว (ใบเสร็จ)</option></select></div>
+      <div><label>โลโก้ (ไม่อัปโหลด = ใช้โลโก้ AP4)</label><div class="img-pick"><img id="logoImg" hidden><input type="file" accept="image/*" data-img="logo"><button type="button" class="small" data-clear="logo">ลบ</button></div></div>
+      <div><label>ตราประทับ</label><div class="img-pick"><img id="stampImg" hidden><input type="file" accept="image/*" data-img="stamp"><button type="button" class="small" data-clear="stamp">ลบ</button></div></div>
+    </div>
+    <div class="actions"><button value="cancel" formnovalidate>ยกเลิก</button><button class="primary" value="ok">บันทึก</button></div>
+  </form>
+</dialog>
+<script type="module" src="receipts.js"></script>
+</body>
+</html>

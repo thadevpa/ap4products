@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>แพ็กเกจและการชำระเงิน · AP4</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.stop { background: var(--expense-soft); border-color: var(--expense); }
+.pay { display: flex; gap: 20px; flex-wrap: wrap; }
+.pay > div { flex: 1 1 230px; min-width: 0; }
+.pay input[type=file] { width: 100%; }
+.pay img { max-width: 190px; border: 1px solid var(--line); border-radius: 8px; }
+td.n { text-align: right; white-space: nowrap; }
+@media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main id="app"><div class="page-title"><h1>แพ็กเกจและการชำระเงิน</h1></div><div id="box"></div></main>
+<script type="module">
+import { mountShell, api, esc, toast } from '/shell.js';
+import { baht, day, stamp, CYCLE, quoteHtml, pickHtml, picked, readPicture } from '/plan.js';
+const { user, account } = await mountShell({ title: 'แพ็กเกจและการชำระเงิน' });
+const box = document.getElementById('box'), $ = id => document.getElementById(id);
+const ST = { unpaid: ['รอชำระ', 'warn'], review: ['รอตรวจสลิป', 'warn'], paid: ['ชำระแล้ว', 'on'] };
+async function load() {
+  const d = await api('/api/subscription');
+  const open = d.bills.find(b => b.status !== 'paid'), nm = id => d.all.find(m => m.id === id)?.name || id;
+  const stop = d.locked === 'expired' ? `แพ็กเกจหมดอายุเมื่อ ${day(d.paid_until)} ชำระค่าบริการเพื่อใช้งานต่อ ข้อมูลของคุณยังอยู่ครบ` : d.locked ? `บัญชีถูกระงับ${d.reason ? `: ${esc(d.reason)}` : ''} กรุณาติดต่อผู้ให้บริการ` : '';
+  box.innerHTML = `
+    ${stop ? `<div class="card stop">${stop}${d.pay.contact ? ` · ${esc(d.pay.contact)}` : ''}</div>` : ''}
+    ${open ? `<div class="card"><h2>บิลที่ต้องชำระ ${esc(open.no)} <span class="badge ${ST[open.status][1]}">${ST[open.status][0]}</span></h2>
+      <div class="pay"><div><p class="muted" style="margin-top:0">รอบบริการ ${day(open.period_start)} – ${day(open.period_end)}</p>${quoteHtml(open, open.cycle)}</div>
+      <div><b>โอนเงินมาที่</b><p>${[d.pay.bank && esc(d.pay.bank), d.pay.account_no && `เลขที่บัญชี ${esc(d.pay.account_no)}`, d.pay.account_name && `ชื่อบัญชี ${esc(d.pay.account_name)}`, d.pay.promptpay && `พร้อมเพย์ ${esc(d.pay.promptpay)}`].filter(Boolean).join('<br>') || 'กรุณาติดต่อผู้ให้บริการเพื่อขอเลขบัญชี'}</p>
+        ${d.pay.contact ? `<p class="muted">ติดต่อ ${esc(d.pay.contact)}</p>` : ''}</div>
+      ${d.pay.qr ? `<div><img src="${esc(d.pay.qr)}" alt="QR รับเงิน"></div>` : ''}
+      <div><label for="slip">${open.status === 'review' ? 'ส่งสลิปแล้ว รอผู้ให้บริการตรวจ (แนบใหม่ได้)' : 'โอนแล้วแนบสลิปที่นี่'}</label><input type="file" id="slip" accept="image/*">
+        ${open.refused ? `<p class="err">ไม่รับสลิปเดิม: ${esc(open.refused)}</p>` : ''}${open.has_slip ? `<p><a href="/api/subscription/bills/${open.id}/slip" target="_blank">ดูสลิปที่ส่ง</a></p>` : ''}</div></div></div>` : ''}
+    <div class="two">
+      <div class="card"><h2>แพ็กเกจปัจจุบัน ${d.trial ? '<span class="badge warn">ทดลองใช้</span>' : ''}</h2>
+        <p style="margin-top:0">ใช้ได้ถึง <b>${day(d.paid_until)}</b> · ${CYCLE[d.cycle]}<br><span class="muted">รหัสกิจการ ${esc(d.code)} · ผู้ใช้ ${d.users} คน${d.user_monthly && !d.special ? ` (รวมในราคา ${d.included_users} คน)` : ''}</span></p>
+        <p>${d.modules.map(m => esc(nm(m))).join(', ')}</p>${quoteHtml(d.price, d.cycle)}</div>
+      <div class="card"><h2>ขอเปลี่ยนแพ็กเกจ</h2>
+        ${d.req_modules ? `<p class="badge warn">ส่งคำขอแล้ว รออนุมัติ: ${d.req_modules.map(m => esc(nm(m))).join(', ')} (${CYCLE[d.req_cycle]})</p>` : ''}
+        <div id="mods">${pickHtml(d.all, d.req_modules || d.modules)}</div>
+        <div class="row"><div><label for="cyc">รอบการชำระ</label><select id="cyc">${['month', 'year'].filter(c => d[`${c}_on`] || c === d.cycle).map(c => `<option value="${c}" ${(d.req_cycle || d.cycle) === c ? 'selected' : ''}>${CYCLE[c]}</option>`).join('')}</select></div>
+        <button id="ask">ส่งคำขอ</button></div><p class="muted">มีผลเมื่อผู้ให้บริการอนุมัติ ราคาใหม่เริ่มในบิลรอบถัดไป</p></div>
+    </div>
+    <div class="card"><h2>ประวัติบิล</h2><div class="scroll-x"><table class="list"><thead><tr><th>เลขที่</th><th>รอบบริการ</th><th>ยอด</th><th>สถานะ</th></tr></thead><tbody>
+      ${d.bills.map(b => `<tr><td>${esc(b.no)}</td><td>${day(b.period_start)} – ${day(b.period_end)}</td><td class="n">${baht(b.total)}</td><td><span class="badge ${ST[b.status][1]}">${ST[b.status][0]}</span>${b.paid_at ? ` <span class="muted">${stamp(b.paid_at)}</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ยังไม่มีบิล</td></tr>'}</tbody></table></div></div>`;
+  $('ask').onclick = async () => {
+    try { await api('/api/subscription/request', { method: 'POST', body: { modules: picked($('mods')), cycle: $('cyc').value } }); toast('ส่งคำขอแล้ว'); load(); } catch (e) { toast(e.message, true); }
+  };
+  if ($('slip')) $('slip').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    try { await api(`/api/subscription/bills/${open.id}/slip`, { method: 'POST', body: { image: await readPicture(file) } }); toast('ส่งสลิปแล้ว รอผู้ให้บริการตรวจ'); load(); } catch (er) { toast(er.message, true); e.target.value = ''; }
+  };
+}
+if (!account || account.owner) box.innerHTML = '<div class="card">หน้านี้สำหรับกิจการที่สมัครใช้งานระบบ</div>';
+else if (user.role !== 'admin') box.innerHTML = `<div class="card">${account.locked ? 'แพ็กเกจหมดอายุหรือถูกระงับ กรุณาแจ้งผู้ดูแลของกิจการคุณ' : 'เฉพาะผู้ดูแลของกิจการ'}</div>`;
+else load();
+</script>
+</body>
+</html>

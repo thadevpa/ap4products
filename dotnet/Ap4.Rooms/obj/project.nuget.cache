@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "dgSpecHash": "kgGVjb10URo=",
+  "success": true,
+  "projectFilePath": "D:\\Company\\ap4products\\dotnet\\Ap4.Rooms\\Ap4.Rooms.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\PC\\.nuget\\packages\\anthropic\\13.20.0\\anthropic.13.20.0.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\microsoft.data.sqlite\\10.0.16\\microsoft.data.sqlite.10.0.16.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\microsoft.data.sqlite.core\\10.0.16\\microsoft.data.sqlite.core.10.0.16.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\microsoft.extensions.ai.abstractions\\10.5.1\\microsoft.extensions.ai.abstractions.10.5.1.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\sqlitepclraw.bundle_e_sqlite3\\2.1.14\\sqlitepclraw.bundle_e_sqlite3.2.1.14.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\sqlitepclraw.core\\2.1.14\\sqlitepclraw.core.2.1.14.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\sqlitepclraw.lib.e_sqlite3\\2.1.14\\sqlitepclraw.lib.e_sqlite3.2.1.14.nupkg.sha512",
+    "C:\\Users\\PC\\.nuget\\packages\\sqlitepclraw.provider.e_sqlite3\\2.1.14\\sqlitepclraw.provider.e_sqlite3.2.1.14.nupkg.sha512"
+  ],
+  "logs": []
+}

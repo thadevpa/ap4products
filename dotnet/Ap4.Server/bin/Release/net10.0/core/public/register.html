@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>สมัครใช้งาน · AP4</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+.reg { max-width: 940px; margin: 0 auto; padding: 24px 16px 60px; }
+.reg-grid { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: start; }
+.reg aside { position: sticky; top: 16px; }
+.reg .form-grid input, .reg .form-grid textarea { padding: 9px 10px; }
+.cycles { display: flex; gap: 18px; flex-wrap: wrap; }
+.reg button.primary { width: 100%; padding: 10px; }
+@media (max-width: 760px) { .reg-grid { grid-template-columns: 1fr; } .reg .form-grid { grid-template-columns: 1fr; } .reg aside { position: static; } }
+</style>
+</head>
+<body>
+<div class="reg">
+  <p style="margin:0 0 10px"><a href="/">← หน้าแรก</a></p>
+  <div class="page-title"><h1>สมัครใช้งานระบบ AP4</h1><span class="spacer"></span><a href="/login.html">มีบัญชีแล้ว เข้าสู่ระบบ</a></div>
+  <div id="box"><p class="muted">กำลังโหลด…</p></div>
+</div>
+<template id="tpl">
+  <form class="reg-grid" id="f">
+    <div>
+      <div class="card"><h2>1. เลือกโมดูลที่ต้องการใช้</h2><div id="mods"></div></div>
+      <div class="card"><h2>2. ข้อมูลกิจการ</h2>
+        <div class="form-grid">
+          <div class="full"><label for="r1">ชื่อกิจการ / บริษัท</label><input id="r1" name="name" maxlength="120" required autocomplete="organization"></div>
+          <div><label for="r2">ชื่อผู้ติดต่อ</label><input id="r2" name="contact" maxlength="120" required autocomplete="name"></div>
+          <div><label for="r3">เบอร์โทร</label><input id="r3" name="phone" type="tel" maxlength="40" required autocomplete="tel"></div>
+          <div class="full"><label for="r4">อีเมล (ไม่บังคับ)</label><input id="r4" name="email" type="email" maxlength="120" autocomplete="email"></div>
+          <div class="full"><label for="r5">ข้อความถึงผู้ดูแล (ไม่บังคับ)</label><textarea id="r5" name="note" rows="2" maxlength="1000"></textarea></div>
+        </div></div>
+      <div class="card"><h2>3. บัญชีเข้าใช้งาน</h2>
+        <div class="form-grid">
+          <div class="full"><label for="r6">รหัสกิจการ (ใช้ตอนเข้าสู่ระบบ: a-z, 0-9 และ - อย่างน้อย 3 ตัว)</label><input id="r6" name="code" required minlength="3" maxlength="30" autocapitalize="none" autocomplete="off" placeholder="เช่น myrental"></div>
+          <div class="full"><label for="r7">ชื่อผู้ใช้ของผู้ดูแล</label><input id="r7" name="username" required maxlength="50" autocapitalize="none" autocomplete="username"></div>
+          <div><label for="r8">รหัสผ่าน (อย่างน้อย 8 ตัว)</label><input id="r8" name="password" type="password" minlength="8" required autocomplete="new-password"></div>
+          <div><label for="r9">ยืนยันรหัสผ่าน</label><input id="r9" name="again" type="password" minlength="8" required autocomplete="new-password"></div>
+        </div></div>
+    </div>
+    <aside class="card">
+      <h2>ค่าบริการ</h2>
+      <div class="cycles" id="cycles"></div>
+      <div id="quote" style="margin:12px 0"></div>
+      <p class="muted" id="terms"></p>
+      <div class="err" id="err" role="alert"></div>
+      <button class="primary" id="btn">ส่งใบสมัคร</button>
+      <p class="muted">ข้อมูลที่กรอกใช้เพื่อพิจารณาใบสมัคร ติดต่อกลับ และออกบิลค่าบริการ</p>
+    </aside>
+  </form>
+</template>
+<script type="module">
+import { api, esc } from '/shell.js';
+import { baht, quoteHtml, pickHtml, picked } from '/plan.js';
+const box = document.getElementById('box');
+const p = await api('/api/public/plans');
+if (!p.open) box.innerHTML = `<div class="card"><h2>ยังไม่เปิดรับสมัคร</h2><p>ขณะนี้ยังไม่เปิดรับสมัครผู้ใช้งานใหม่${p.contact ? ` สอบถามได้ที่ ${esc(p.contact)}` : ''}</p></div>`;
+else {
+  box.replaceChildren(document.getElementById('tpl').content.cloneNode(true));
+  const $ = id => document.getElementById(id), f = $('f');
+  $('mods').innerHTML = pickHtml(p.modules, p.modules.length === 1 ? [p.modules[0].id] : []);
+  const cycles = [['month', 'รายเดือน'], ['year', `รายปี${p.year_discount ? ` (ลด ${p.year_discount}%)` : ''}`]].filter(([k]) => p[`${k}_on`]);
+  $('cycles').innerHTML = cycles.map(([k, l], i) => `<label class="check"><input type="radio" name="cycle" value="${k}" ${i ? '' : 'checked'}> ${l}</label>`).join('');
+  $('terms').textContent = [p.trial_days ? `ทดลองใช้ฟรี ${p.trial_days} วัน นับจากวันที่อนุมัติ` : '',
+    p.user_monthly ? `รวมผู้ใช้ ${p.included_users} คน เพิ่มคนละ ${baht(p.user_monthly)} บาท/เดือน` : ''].filter(Boolean).join(' · ');
+  let n = 0;
+  const quote = async () => {
+    const mods = picked($('mods')), cycle = f.elements.cycle.value, my = ++n;
+    if (!mods.length) { $('quote').innerHTML = '<p class="muted">เลือกโมดูลเพื่อดูราคา</p>'; return; }
+    try { const q = await api(`/api/public/quote?modules=${encodeURIComponent(mods)}&cycle=${cycle}`); if (my === n) $('quote').innerHTML = quoteHtml(q, cycle); }
+    catch (e) { if (my === n) $('err').textContent = e.message; }
+  };
+  $('mods').onchange = $('cycles').onchange = quote; quote();
+  f.onsubmit = async e => {
+    e.preventDefault(); $('err').textContent = '';
+    const { again, ...body } = Object.fromEntries(new FormData(f));
+    body.modules = picked($('mods'));
+    if (!body.modules.length) { $('err').textContent = 'เลือกโมดูลอย่างน้อย 1 โมดูล'; return; }
+    if (again !== body.password) { $('err').textContent = 'รหัสผ่านทั้งสองช่องไม่ตรงกัน'; return; }
+    $('btn').disabled = true;
+    try {
+      const { code } = await api('/api/public/register', { method: 'POST', body });
+      try { localStorage.setItem('ap4.shop', code); } catch {}
+      box.innerHTML = `<div class="card"><h2>ส่งใบสมัครแล้ว</h2><p>ผู้ดูแลจะตรวจสอบและอนุมัติ หลังจากนั้นเข้าสู่ระบบด้วยข้อมูลนี้</p>
+        <p>รหัสกิจการ: <b>${esc(code)}</b><br>ชื่อผู้ใช้: <b>${esc(body.username.trim())}</b><br>รหัสผ่าน: ตามที่ตั้งไว้</p>
+        <p><a href="/login.html?shop=${encodeURIComponent(code)}">ไปหน้าเข้าสู่ระบบ</a>${p.contact ? ` · ติดต่อผู้ดูแล: ${esc(p.contact)}` : ''}</p></div>`;
+      scrollTo(0, 0);
+    } catch (er) { $('err').textContent = er.message; $('btn').disabled = false; }
+  };
+}
+</script>
+</body>
+</html>

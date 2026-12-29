@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ภาษีซื้อ-ภาษีขาย · รถเช่า</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .kpi .l, .kpi .s { font-size: 12px; color: var(--muted); }
+  .kpi .v { font-size: 22px; font-weight: 700; margin: 2px 0; }
+  .kpi .v.out { color: var(--income); } .kpi .v.in { color: var(--accent); } .kpi .v.pay { color: var(--expense); }
+  .kpi input { width: 100%; font-size: 17px; font-weight: 700; padding: 3px 8px; margin: 2px 0; }
+  .note { background: var(--warn-soft); border: 1px solid #eadf9a; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.6; }
+  .sent { background: var(--income-soft); border-color: #b7dfc3; }
+  .sec-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 16px 0 8px; }
+  .sec-head h2 { font-size: 16px; margin: 0; } .sec-head .spacer { flex: 1; }
+  .scroll { padding: 0; overflow: auto; }
+  td.n, th.n { text-align: right !important; white-space: nowrap; } td.nw { white-space: nowrap; }
+  tfoot td { font-weight: 700; background: #fafbfc; }
+  .warn { color: #b45309; font-size: 12px; }
+  .print-head { display: none; }
+  #form { width: min(620px, 86vw); }
+  .calc { background: #f4f6f9; border-radius: 8px; padding: 8px 12px; display: flex; gap: 18px; flex-wrap: wrap; }
+  .check { display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--text); } .check input { width: auto !important; }
+  [hidden] { display: none !important; }
+  @media (max-width: 900px) { .kpis { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 760px) { #form { width: auto; } }
+  @media print {
+    @page { size: A4 landscape; margin: 10mm; }
+    .no-print, header, nav { display: none !important; }
+    .print-head { display: block; margin-bottom: 8px; line-height: 1.5; }
+    body { background: #fff; } .main { padding: 0; } .card { border: 0; } .scroll { overflow: visible; }
+    .kpi input { border: 0; padding: 0; }
+  }
+</style>
+</head>
+<body>
+<main id="app">
+  <div class="page-title no-print">
+    <h1>ภาษีซื้อ-ภาษีขาย (VAT 7%)</h1>
+    <button id="prevM" aria-label="เดือนก่อน">‹</button>
+    <select id="selM" aria-label="เดือน"></select><select id="selY" aria-label="ปี"></select>
+    <button id="nextM" aria-label="เดือนถัดไป">›</button>
+    <span class="spacer"></span>
+    <a id="sheetLink"><button>ตารางรายเดือน</button></a>
+    <button onclick="print()">พิมพ์</button>
+    <button class="primary" id="xlsBtn">ดาวน์โหลด Excel ส่งบัญชี</button>
+    <button id="sentBtn"></button>
+  </div>
+  <div class="print-head" id="printHead"></div>
+  <div class="note sent" id="sentNote" hidden></div>
+  <div class="note no-print" id="notes" hidden></div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="l">ภาษีขาย</div><div class="v out" id="kOut">-</div><div class="s" id="kOutS"></div></div>
+    <div class="kpi"><div class="l">ภาษีซื้อที่ใช้เครดิต</div><div class="v in" id="kIn">-</div><div class="s" id="kInS"></div></div>
+    <div class="kpi"><label class="l" for="carry">ภาษีชำระเกินยกมา</label><input id="carry" inputmode="decimal"><div class="s" id="kCarryS"></div></div>
+    <div class="kpi"><div class="l" id="kNetL">ภาษีที่ต้องชำระ</div><div class="v pay" id="kNet">-</div><div class="s">ภาษีขาย − ภาษีซื้อ − ยอดยกมา</div></div>
+  </div>
+
+  <div id="tables"></div>
+  <p class="muted" style="font-size:12px">ดึงจากตารางรายรับ-รายจ่ายรถเช่าของเดือนนี้โดยอัตโนมัติ แก้ยอดเงินที่ตาราง · ใช้เตรียมข้อมูลให้ผู้ทำบัญชีตรวจก่อนยื่น ภ.พ.30</p>
+</main>
+
+<dialog id="dlg"><form id="form" autocomplete="off">
+  <h2 style="margin-top:0;font-size:17px" id="fTitle"></h2>
+  <div class="form-grid">
+    <div><label for="doc_date">วันที่ในเอกสาร</label><input type="date" id="doc_date" name="doc_date" required></div>
+    <div><label for="doc_no">เลขที่ใบกำกับภาษี</label><input id="doc_no" name="doc_no" maxlength="60"></div>
+    <div class="full"><label for="party_name" id="lParty"></label><input id="party_name" name="party_name" maxlength="200" list="parties"><datalist id="parties"></datalist></div>
+    <div><label for="party_tax_id">เลขประจำตัวผู้เสียภาษี (13 หลัก)</label><input id="party_tax_id" name="party_tax_id" inputmode="numeric" maxlength="20"></div>
+    <div><label for="party_branch">สถานประกอบการ</label><input id="party_branch" name="party_branch" maxlength="60" placeholder="สำนักงานใหญ่ / สาขา 00001"></div>
+    <div class="full"><label for="description">รายการ</label><input id="description" name="description" maxlength="300"></div>
+    <div><label for="amount" id="lAmount">จำนวนเงิน</label><input id="amount" name="amount" inputmode="decimal" required></div>
+    <div id="modeBox"><label for="mode">จำนวนเงินนี้</label><select id="mode" name="mode"><option value="incl">รวม VAT แล้ว</option><option value="excl">ยังไม่รวม VAT</option><option value="exempt">ไม่มี VAT / ได้รับยกเว้น</option></select></div>
+    <div class="full calc"><span>ก่อน VAT <b id="cBase">-</b></span><span>VAT 7% <b id="cVat">-</b></span><span>รวม <b id="cTotal">-</b></span></div>
+    <div><label for="vat" id="lVat"></label><div style="display:flex;gap:6px"><input id="vat" name="vat" inputmode="decimal"><button type="button" id="vat7" style="white-space:nowrap">คิด 7%</button></div></div>
+    <div style="align-self:end" id="claimBox"><label class="check"><input type="checkbox" name="claim" id="claim"> ใช้เครดิตภาษีซื้อ (มีใบกำกับภาษีเต็มรูป)</label></div>
+  </div>
+  <div class="actions"><button type="button" class="danger" id="fDel" style="margin-right:auto">ลบ</button><button type="button" id="fCancel">ยกเลิก</button><button class="primary" id="fSave">บันทึก</button></div>
+</form></dialog>
+
+<script type="module" src="vat-report.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>โมดูล · AP4</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main id="app">
+  <div class="page-title"><h1>โมดูล</h1></div>
+  <p class="muted" id="devNote" hidden>โมดูลใหม่: สร้างโฟลเดอร์ใน <code>modules/&lt;ชื่อ&gt;/module.js</code> แล้วรีสตาร์ทเซิร์ฟเวอร์ แต่ละโมดูลมีฐานข้อมูลของตัวเองที่ <code>data/modules/&lt;id&gt;.db</code></p>
+  <div class="card" style="padding:0">
+    <table class="list"><thead><tr><th></th><th>โมดูล</th><th>รหัส</th><th>เวอร์ชัน</th><th>สถานะ</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  </div>
+</main>
+<script type="module">
+import { mountShell, api, esc, toast } from '/shell.js';
+const { account } = await mountShell({ title: 'โมดูล' });
+document.getElementById('devNote').hidden = !account?.owner;
+const rows = document.getElementById('rows');
+async function load() {
+  const list = await api('/api/modules');
+  rows.innerHTML = list.map(m => `<tr><td>${esc(m.icon)}</td><td>${esc(m.name)}<div class="muted">${esc(m.description)}</div></td>
+    <td><code>${esc(m.id)}</code></td><td>${esc(m.version)}</td>
+    <td><span class="badge ${m.enabled ? 'on' : ''}">${m.enabled ? 'เปิด' : 'ปิด'}</span></td>
+    <td><button class="small" data-id="${esc(m.id)}" data-v="${m.enabled ? 0 : 1}">${m.enabled ? 'ปิดใช้งาน' : 'เปิดใช้งาน'}</button></td></tr>` + m.features.map(f => `<tr><td></td>
+    <td colspan="3" style="padding-left:28px">↳ ${esc(f.name)}<div class="muted">${esc(f.description)}</div></td>
+    <td><span class="badge ${f.enabled ? 'on' : ''}">${f.enabled ? 'เปิด' : 'ปิด'}</span></td>
+    <td><button class="small" data-id="${esc(m.id)}/features/${esc(f.key)}" data-v="${f.enabled ? 0 : 1}">${f.enabled ? 'ปิดฟีเจอร์' : 'เปิดฟีเจอร์'}</button></td></tr>`).join('')).join('')
+    || '<tr><td colspan="6" class="muted">ยังไม่มีโมดูล</td></tr>';
+}
+rows.onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  try { await api('/api/modules/' + b.dataset.id, { method: 'PUT', body: { enabled: b.dataset.v === '1' } }); toast('บันทึกแล้ว รีเฟรชหน้าเพื่ออัปเดตเมนู'); load(); }
+  catch (er) { toast(er.message, true); }
+};
+load();
+</script>
+</body>
+</html>

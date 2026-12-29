@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>บันทึกรายเดือน · รถเช่า</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="rental.css">
+</head>
+<body>
+<main id="app">
+  <div class="page-title">
+    <h1 id="title">บันทึกรายเดือน</h1>
+    <span id="yearBox"></span>
+    <span class="status" id="status"></span>
+    <span class="spacer"></span>
+    <button class="primary" id="templateBtn" title="ดึงเฉพาะรายการรถของรายรับและรายจ่ายจากเดือนล่าสุดที่มีข้อมูล ไม่เอาผู้เช่าและยอดเงิน">+ เพิ่ม template</button>
+    <button id="copyBtn" title="สร้างแถวของเดือนนี้จากเดือนก่อน (รถ ผู้เช่า ค่าเช่า และรายจ่ายประจำ)">คัดลอกจากเดือนก่อน</button>
+  </div>
+  <div id="tabs"></div>
+
+  <div class="kpis k4">
+    <div class="kpi income"><div class="label">รายได้</div><div class="value" id="kIncome">0</div></div>
+    <div class="kpi expense"><div class="label">รายจ่าย</div><div class="value" id="kExpense">0</div></div>
+    <div class="kpi profit"><div class="label">กำไร</div><div class="value" id="kProfit">0</div></div>
+    <div class="kpi expense" id="kArrearsBox" hidden style="cursor:pointer" title="กดเพื่อดูรายชื่อ"><div class="label">ค้างค่าเช่าตามสัญญา (ถึงวันนี้)</div><div class="value" id="kArrears">0</div></div>
+  </div>
+  <div class="card" id="arrearsCard" hidden style="padding:0">
+    <table class="list"><thead><tr><th>รถ</th><th>ผู้เช่า</th><th>ประเภท</th><th>ค้างค่าเช่า</th><th>ความคืบหน้า</th><th>จ่ายล่าสุด</th><th></th></tr></thead><tbody id="arrearsRows"></tbody></table>
+  </div>
+
+  <div class="section-head">
+    <h2>รายได้</h2>
+    <span class="spacer"></span>
+    <button id="addIncome" title="เพิ่มแถวว่างในตาราง">+ เพิ่มแถว</button>
+    <button class="primary" id="entryIncome">+ เพิ่มรายได้</button>
+  </div>
+  <div id="incomeGrid"></div>
+
+  <div class="section-head">
+    <h2>รายจ่าย</h2>
+    <span class="spacer"></span>
+    <a id="vatLink" title="รายงานภาษีซื้อ-ภาษีขายของเดือนนี้"><button>ภาษี VAT</button></a>
+    <button id="addExpense" title="เพิ่มแถวว่างในตาราง">+ เพิ่มแถว</button>
+    <button class="primary" id="entryExpense">+ เพิ่มรายจ่าย</button>
+  </div>
+  <div id="expenseGrid"></div>
+
+  <p class="hint">
+    คลิกช่องแล้วพิมพ์ได้เลย · <kbd>Enter</kbd>/<kbd>Tab</kbd> บันทึกแล้วเลื่อน · ลากเมาส์หรือ <kbd>Shift</kbd>+ลูกศร เลือกหลายช่อง ·
+    <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> คัดลอก-วางจาก Excel ได้ · <kbd>Ctrl</kbd>+<kbd>R</kbd> เติมไปทางขวา · <kbd>Ctrl</kbd>+<kbd>D</kbd> เติมลง ·
+    พิมพ์แล้วกด <kbd>Ctrl</kbd>+<kbd>Enter</kbd> ใส่ทุกช่องที่เลือก · <kbd>Delete</kbd> ลบค่า ·
+    ช่องวันใส่ข้อความได้ เช่น <b>-</b> (ไม่มีเช่า) <b>ศ</b> (เข้าศูนย์) · <b>คลิกขวา</b> ใส่สีช่อง หรือส่งแจ้งยอดค้างทาง LINE (ที่ช่องวันที่ของรายได้) หรือกรอก VAT (ที่ช่องวันที่ของรายจ่าย)
+  </p>
+  <datalist id="customerList"></datalist>
+</main>
+
+<dialog id="noticeDlg">
+  <form id="noticeForm" autocomplete="off">
+    <h2 style="margin-top:0;font-size:17px">แจ้งยอดค้างทาง LINE</h2>
+    <div class="who" id="nWho"></div>
+    <label for="nAmount">ยอดค้าง (บาท)</label><input name="amount" id="nAmount" inputmode="decimal" required>
+    <div class="entry-hint" id="nHint"></div>
+    <label for="nNote">ข้อความเพิ่มเติม (ไม่บังคับ)</label><input name="note" id="nNote" maxlength="80" placeholder="เช่น กรุณาชำระภายในวันนี้">
+    <div class="actions"><button type="button" id="nCancel">ยกเลิก</button><button type="button" id="nLink" hidden>ผูก LINE ให้ลูกค้า</button><button class="primary" id="nSend">ส่ง LINE</button></div>
+  </form>
+</dialog>
+
+<dialog id="vatDlg">
+  <form id="vatForm" autocomplete="off" style="max-width:480px">
+    <h2 style="margin-top:0;font-size:17px">VAT / ใบกำกับภาษีของรายจ่าย</h2>
+    <div id="vWho" style="line-height:1.7;margin-bottom:10px"></div>
+    <div class="form-grid">
+      <div class="full"><label for="vVat">จำนวน VAT ในยอดนี้ (บาท)</label><div class="vat-in"><input name="vat" id="vVat" inputmode="decimal"><button type="button" id="vVat7">คิด 7%</button></div></div>
+      <div><label for="vNo">เลขที่ใบกำกับภาษี</label><input name="doc_no" id="vNo" maxlength="60"></div>
+      <div><label for="vDate">วันที่ในใบกำกับ</label><input type="date" name="doc_date" id="vDate"></div>
+      <div class="full"><label for="vName">ชื่อผู้ขาย</label><input name="party_name" id="vName" maxlength="200"></div>
+      <div><label for="vTax">เลขผู้เสียภาษีผู้ขาย (13 หลัก)</label><input name="party_tax_id" id="vTax" inputmode="numeric" maxlength="20"></div>
+      <div><label for="vBranch">สถานประกอบการ</label><input name="party_branch" id="vBranch" maxlength="60" placeholder="สำนักงานใหญ่"></div>
+    </div>
+    <div class="entry-hint">กรอกเลขที่ ชื่อ และเลขผู้เสียภาษีผู้ขายครบ จึงจะนับเป็นภาษีซื้อที่ใช้เครดิต</div>
+    <div class="actions"><button type="button" class="danger" id="vClear" style="margin-right:auto">ล้าง VAT</button><button type="button" id="vCancel">ยกเลิก</button><button class="primary" id="vSave">บันทึก</button></div>
+  </form>
+</dialog>
+
+<dialog id="entryDlg">
+  <form id="entryForm" autocomplete="off" style="max-width:480px">
+    <h2 style="margin-top:0;font-size:17px" id="entryTitle"></h2>
+    <div class="form-grid">
+      <div class="full"><label for="eCar">รถ</label><select name="car_id" id="eCar"></select></div>
+      <div class="full" id="eRowBox"><label for="eRow">ผู้เช่า (รถคันนี้มีหลายแถวในเดือนนี้)</label><select name="row_id" id="eRow"></select></div>
+      <div class="full" data-exp><label for="eDesc">รายการ (ค่าใช้จ่ายเกี่ยวกับอะไร)</label><input name="description" id="eDesc" list="expenseList" placeholder="เช่น ค่างวด, ซ่อม, ยาง"></div>
+      <div><label for="eDate">วันที่</label><input type="date" name="date" id="eDate" required></div>
+      <div><label for="eAmount" id="eAmountL">ยอดเงิน (บาท)</label><input name="amount" id="eAmount" inputmode="decimal" required></div>
+      <div class="full" data-exp><label for="eVat">จำนวน VAT ในยอดนี้ (บาท) ถ้ามี</label><div class="vat-in"><input name="vat" id="eVat" inputmode="decimal" placeholder="เว้นว่างได้"><button type="button" id="eVat7">คิด 7%</button></div></div>
+      <details class="full" data-exp id="eInv"><summary>ข้อมูลใบกำกับภาษี (กรอกให้ครบเพื่อใช้เครดิตภาษีซื้อ)</summary>
+        <div class="form-grid" style="margin-top:8px">
+          <div><label for="eInvNo">เลขที่ใบกำกับภาษี</label><input name="doc_no" id="eInvNo" maxlength="60"></div>
+          <div><label for="eInvTax">เลขผู้เสียภาษีผู้ขาย (13 หลัก)</label><input name="party_tax_id" id="eInvTax" inputmode="numeric" maxlength="20"></div>
+          <div class="full"><label for="eInvName">ชื่อผู้ขาย</label><input name="party_name" id="eInvName" maxlength="200"></div>
+        </div></details>
+      <div class="full" data-exp><label for="eNote">รายละเอียด</label><input name="note" id="eNote" placeholder="เช่น เปลี่ยนยางหน้า 2 เส้น ร้าน…"></div>
+      <label class="full" id="eHistBox" style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--text)"><input type="checkbox" name="history" style="width:auto"> บันทึกลงประวัติการบำรุงรักษาของรถคันนี้ด้วย</label>
+    </div>
+    <div class="entry-hint" id="entryHint"></div>
+    <div class="actions"><button type="button" id="entryCancel">ยกเลิก</button><button class="primary" id="entrySave">บันทึก</button></div>
+  </form>
+</dialog>
+<script type="module" src="month.js"></script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ลูกค้า · AP4</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main id="app">
+  <div class="page-title">
+    <h1>ลูกค้า</h1>
+    <input id="q" placeholder="ค้นหาชื่อ / ชื่อเล่น / เบอร์โทร" style="width:280px">
+    <select id="groupFilter"><option value="">ทุกกลุ่ม</option></select>
+    <select id="typeFilter"><option value="">ทุกประเภทการเช่า</option><option>รายวัน</option><option>รายเดือน</option><option value="none">ไม่ระบุ</option></select>
+    <span class="spacer"></span>
+    <button class="primary" id="addBtn">+ เพิ่มลูกค้า</button>
+  </div>
+  <div class="card" style="padding:0">
+    <table class="list"><thead><tr><th>ชื่อ</th><th>ชื่อเล่น</th><th>กลุ่ม</th><th>ประเภทการเช่า</th><th>เบอร์โทร</th><th>เลขบัตร</th><th>LINE</th><th>หมายเหตุ</th><th></th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+</main>
+<dialog id="dlg">
+  <form method="dialog" id="form">
+    <h2 id="dlgTitle" style="margin-top:0">ลูกค้า</h2>
+    <div class="form-grid">
+      <div class="full"><label>ชื่อ-นามสกุล *</label><input name="name" required></div>
+      <div><label>ชื่อเล่น</label><input name="nickname"></div>
+      <div><label>เบอร์โทร</label><input name="phone"></div>
+      <div class="full"><label>กลุ่มลูกค้า (เลือกได้มากกว่า 1)</label><div id="groupBoxes" style="display:flex;gap:16px;flex-wrap:wrap"></div></div>
+      <div><label>ประเภทการเช่า</label><select name="rent_type"><option value="">— ไม่ระบุ —</option><option>รายวัน</option><option>รายเดือน</option></select></div>
+      <div class="full"><label>เลขบัตรประชาชน</label><input name="id_card"></div>
+      <div class="full"><label>ที่อยู่</label><textarea name="address" rows="2"></textarea></div>
+      <div class="full"><label>หมายเหตุ</label><textarea name="note" rows="2"></textarea></div>
+    </div>
+    <div class="muted" id="usage" style="margin-top:8px"></div>
+    <div id="lineBox" style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div>
+    <div class="actions">
+      <button type="button" class="danger" id="delBtn">ลบ</button>
+      <span style="flex:1"></span>
+      <button value="cancel" formnovalidate>ยกเลิก</button>
+      <button class="primary" value="save">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+<script type="module">
+import { mountShell, api, esc, toast } from '/shell.js';
+import { lineBadge, showLinkCode } from '/line-link.js';
+const { modules } = await mountShell({ title: 'ลูกค้า' });
+// customer groups come from the modules (e.g. rental = รถเช่า, rooms = ห้องเช่า)
+const GROUPS = modules.filter(m => m.customer_group).map(m => ({ key: m.id, label: m.customer_group }));
+const groupLabels = g => GROUPS.filter(x => (g || '').includes(`,${x.key},`)).map(x => `<span class="badge">${esc(x.label)}</span>`).join(' ');
+document.getElementById('groupFilter').innerHTML = '<option value="">ทุกกลุ่ม</option>' + GROUPS.map(x => `<option value="${x.key}">${esc(x.label)}</option>`).join('') + '<option value="none">ไม่ระบุกลุ่ม</option>';
+document.getElementById('groupBoxes').innerHTML = GROUPS.map(x => `<label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--text);font-size:14px"><input type="checkbox" data-group="${x.key}"> ${esc(x.label)}</label>`).join('') || '<span class="muted">ยังไม่มีโมดูลที่ใช้กลุ่มลูกค้า</span>';
+const q = document.getElementById('q'), rows = document.getElementById('rows');
+const dlg = document.getElementById('dlg'), form = document.getElementById('form');
+let editing = null;
+
+async function load() {
+  const list = await api('/api/customers?q=' + encodeURIComponent(q.value) + '&type=' + encodeURIComponent(document.getElementById('typeFilter').value) + '&group=' + encodeURIComponent(document.getElementById('groupFilter').value));
+  const links = list.length ? await api('/api/line/links?ids=' + list.map(c => c.id).join(',')) : {};
+  rows.innerHTML = list.map(c => `<tr>
+    <td>${esc(c.name)}</td><td>${esc(c.nickname)}</td><td>${groupLabels(c.groups)}</td><td>${c.rent_type ? `<span class="badge ${c.rent_type === 'รายเดือน' ? 'on' : ''}">${esc(c.rent_type)}</span>` : ''}</td><td>${esc(c.phone)}</td><td>${esc(c.id_card)}</td>
+    <td>${links[c.id] ? lineBadge(links[c.id]) : `<button class="small" data-link="${c.id}">ผูก LINE</button>`}</td>
+    <td class="muted">${esc(c.note)}</td><td><button class="small" data-id="${c.id}">แก้ไข</button></td></tr>`).join('')
+    || '<tr><td colspan="9" class="muted">ไม่มีข้อมูล</td></tr>';
+}
+let t; q.oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
+document.getElementById('typeFilter').onchange = () => load();
+document.getElementById('groupFilter').onchange = () => load();
+
+async function open(id) {
+  editing = id ? await api('/api/customers/' + id) : null;
+  form.reset();
+  document.getElementById('dlgTitle').textContent = id ? 'แก้ไขลูกค้า' : 'เพิ่มลูกค้า';
+  document.getElementById('delBtn').hidden = !id;
+  for (const el of form.elements) if (el.name && editing) el.value = editing[el.name] ?? '';
+  for (const cb of document.querySelectorAll('[data-group]')) cb.checked = !!editing?.groups?.includes(`,${cb.dataset.group},`);
+  renderLine(id);
+  document.getElementById('usage').textContent = editing?.usage?.length
+    ? 'ใช้งานใน: ' + editing.usage.map(u => `${u.label} (${u.count})`).join(', ') : '';
+  dlg.showModal();
+}
+rows.onclick = async e => {
+  const { id, link } = e.target.dataset;
+  if (link) { await showLinkCode(link).catch(err => toast(err.message, true)); return load(); }
+  if (id) open(id);
+};
+// LINE section inside the edit dialog
+async function renderLine(id) {
+  const box = document.getElementById('lineBox');
+  box.innerHTML = '';
+  if (!id) return;
+  const link = (await api('/api/line/links?ids=' + id))[id];
+  box.innerHTML = link
+    ? `${lineBadge(link)} <button type="button" class="small" id="lineTest">ส่งข้อความทดสอบ</button> <button type="button" class="small danger" id="lineUnlink">ยกเลิกผูก LINE</button>`
+    : '<span class="muted">ยังไม่ผูก LINE</span> <button type="button" class="small" id="lineLink">สร้างรหัสผูก LINE</button>';
+  box.querySelector('#lineLink')?.addEventListener('click', async () => { await showLinkCode(id).catch(err => toast(err.message, true)); renderLine(id); load(); });
+  box.querySelector('#lineTest')?.addEventListener('click', async () => {
+    try { await api(`/api/line/customers/${id}/test`, { method: 'POST', body: {} }); toast('ส่งข้อความทดสอบแล้ว'); } catch (err) { toast(err.message, true); }
+  });
+  box.querySelector('#lineUnlink')?.addEventListener('click', async () => {
+    if (!confirm('ยกเลิกการผูก LINE ของลูกค้านี้?')) return;
+    await api(`/api/line/customers/${id}/link`, { method: 'DELETE' }); renderLine(id); load();
+  });
+}
+document.getElementById('addBtn').onclick = () => open(null);
+document.getElementById('delBtn').onclick = async () => {
+  if (!confirm('ลบลูกค้านี้?')) return;
+  try { await api('/api/customers/' + editing.id, { method: 'DELETE' }); dlg.close(); load(); toast('ลบแล้ว'); }
+  catch (e) { toast(e.message, true); }
+};
+dlg.onclose = async () => {
+  if (dlg.returnValue !== 'save') return;
+  const body = Object.fromEntries(new FormData(form));
+  body.groups = [...document.querySelectorAll('[data-group]:checked')].map(cb => cb.dataset.group);
+  try {
+    await api(editing ? '/api/customers/' + editing.id : '/api/customers', { method: editing ? 'PUT' : 'POST', body });
+    toast('บันทึกแล้ว'); load();
+  } catch (e) { toast(e.message, true); }
+};
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>สัญญาเช่า · รถเช่า</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="rental.css">
+</head>
+<body>
+<main id="app">
+  <div class="page-title">
+    <h1>สัญญาเช่า</h1>
+    <span class="bal-note" id="sum"></span>
+    <span class="spacer"></span>
+    <a href="contract.html?kind=rent"><button class="primary">+ สัญญาเช่าปกติ</button></a>
+    <a href="contract.html?kind=own"><button class="primary">+ สัญญาเช่าได้รถ</button></a>
+  </div>
+  <div class="card" style="padding:0">
+    <table class="list"><thead><tr><th>เลขที่</th><th>ผู้เช่า</th><th>รถ</th><th>เริ่ม</th><th>ประเภท</th><th>สิ้นสุด</th><th style="text-align:right">ค่าเช่า/วัน</th><th>สถานะ</th><th>ค้างค่าเช่า</th><th>ความคืบหน้า</th><th></th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+</main>
+<script type="module">
+import { mountShell, api, esc } from '/shell.js';
+import { thaiDate, money } from './contract-fields.js';
+import { balanceHtml, progressHtml, balanceDetail, CONTRACT_KINDS } from './common.js';
+await mountShell({ title: 'สัญญาเช่า' });
+const STATUS = { draft: 'ร่าง', active: 'มีผล', closed: 'สิ้นสุด', cancelled: 'ยกเลิก' };
+const list = await api('/api/m/rental/contracts');
+const bal = Object.fromEntries((await api('/api/m/rental/contracts/balances').catch(() => [])).map(x => [x.id, x.balance]));
+const owing = Object.values(bal).filter(b => b.outstanding > 0);
+document.getElementById('sum').textContent = owing.length ? `ค้างค่าเช่า ${owing.length} สัญญา รวม ${money(owing.reduce((s, b) => s + b.outstanding, 0))} บาท` : '';
+document.getElementById('rows').innerHTML = list.map(c => `<tr>
+  <td>${esc(c.contract_no)}</td><td>${esc(c.tenant_name)}</td><td>${esc(c.car_name || c.plate || '')}</td>
+  <td>${thaiDate(c.start_date)}</td><td>${CONTRACT_KINDS[c.kind] || ''}</td><td>${thaiDate(c.end_date)}</td><td style="text-align:right">${money(c.rate)}</td>
+  <td><span class="badge ${c.status === 'active' ? 'on' : ''}">${STATUS[c.status] || c.status}</span></td>
+  <td title="${esc(balanceDetail(bal[c.id]))}">${balanceHtml(bal[c.id])}</td><td>${progressHtml(bal[c.id])}</td>
+  <td><a href="contract.html?id=${c.id}"><button class="small">แก้ไข</button></a>
+      <a href="contract-print.html?id=${c.id}" target="_blank"><button class="small">PDF</button></a></td></tr>`).join('')
+  || '<tr><td colspan="11" class="muted">ยังไม่มีสัญญา</td></tr>';
+</script>
+</body>
+</html>
