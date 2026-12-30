@@ -77,7 +77,7 @@ public static class CarHistory
     }
 
     static string Select(Kind k, string name) => $@"SELECT t.*, e.id AS expense_id, e.year AS expense_year, e.month AS expense_month
-    FROM {k.Table} t LEFT JOIN expense_rows e ON e.source = '{name}:' || t.id";
+    FROM {k.Table} t LEFT JOIN expense_rows e ON e.source = CONCAT('{name}:', t.id)";
 
     /// <summary>Wanted state of the linked expense row: Keep (undefined), Auto, On (true), Off (false).</summary>
     enum Want { Keep, Auto, On, Off }

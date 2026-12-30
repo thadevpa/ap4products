@@ -17,43 +17,50 @@ public sealed class VatReport
 {
     public const string Migration = """
         CREATE TABLE vat_entries (
-             id INTEGER PRIMARY KEY,
-             kind TEXT NOT NULL CHECK (kind IN ('sale', 'purchase')),
-             year INTEGER NOT NULL, month INTEGER NOT NULL,   -- tax month
-             doc_date TEXT NOT NULL, doc_no TEXT NOT NULL DEFAULT '',
-             party_name TEXT NOT NULL DEFAULT '', party_tax_id TEXT NOT NULL DEFAULT '', party_branch TEXT NOT NULL DEFAULT '',
-             description TEXT NOT NULL DEFAULT '',
-             mode TEXT NOT NULL,                              -- incl | excl | exempt (no VAT)
-             rate REAL NOT NULL,
-             base REAL NOT NULL, vat REAL NOT NULL, total REAL NOT NULL,
-             claim INTEGER NOT NULL DEFAULT 0,                -- purchases: 1 = input VAT is claimed
-             source TEXT UNIQUE,                              -- income:<row> | expense:<row>:<day> | receipt:<id>; NULL = typed in
-             sheet_row INTEGER, sheet_day INTEGER,            -- expense_rows.id + day, or income_rows.id
-             source_amount REAL,                              -- sheet amount when the line was made or last edited
-             invoice INTEGER NOT NULL DEFAULT 0,              -- sale fixed by a tax invoice of the system
-             edited INTEGER NOT NULL DEFAULT 0,               -- staff filled in the details: Sync only follows the amount
-             warn TEXT NOT NULL DEFAULT '',
-             created_by TEXT NOT NULL DEFAULT '',
-             created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             kind NVARCHAR(MAX) NOT NULL CHECK (kind IN ('sale', 'purchase')),
+             year BIGINT NOT NULL, month BIGINT NOT NULL,   -- tax month
+             doc_date NVARCHAR(40) NOT NULL, doc_no NVARCHAR(200) NOT NULL DEFAULT '',
+             party_name NVARCHAR(MAX) NOT NULL DEFAULT '', party_tax_id NVARCHAR(MAX) NOT NULL DEFAULT '', party_branch NVARCHAR(MAX) NOT NULL DEFAULT '',
+             description NVARCHAR(MAX) NOT NULL DEFAULT '',
+             mode NVARCHAR(20) NOT NULL,                              -- incl | excl | exempt (no VAT)
+             rate FLOAT NOT NULL,
+             base FLOAT NOT NULL, vat FLOAT NOT NULL, total FLOAT NOT NULL,
+             claim BIGINT NOT NULL DEFAULT 0,                -- purchases: 1 = input VAT is claimed
+             source NVARCHAR(200),                              -- income:<row> | expense:<row>:<day> | receipt:<id>; NULL = typed in
+             sheet_row BIGINT, sheet_day BIGINT,            -- expense_rows.id + day, or income_rows.id
+             source_amount FLOAT,                              -- sheet amount when the line was made or last edited
+             invoice BIGINT NOT NULL DEFAULT 0,              -- sale fixed by a tax invoice of the system
+             edited BIGINT NOT NULL DEFAULT 0,               -- staff filled in the details: Sync only follows the amount
+             warn NVARCHAR(MAX) NOT NULL DEFAULT '',
+             created_by NVARCHAR(MAX) NOT NULL DEFAULT '',
+             created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSDATETIME(), 120))
            );
+           CREATE UNIQUE INDEX vat_entries_source ON vat_entries(source) WHERE source IS NOT NULL;
            CREATE INDEX vat_entries_ym ON vat_entries(year, month);
            CREATE INDEX vat_entries_sheet ON vat_entries(sheet_row);
            CREATE TABLE vat_periods (
-             year INTEGER NOT NULL, month INTEGER NOT NULL,
-             carry_in REAL NOT NULL DEFAULT 0,                -- VAT credit brought forward
-             sent_at TEXT, sent_by TEXT NOT NULL DEFAULT '',  -- set = sent to the accountant, lines are locked
+             year BIGINT NOT NULL, month BIGINT NOT NULL,
+             carry_in FLOAT NOT NULL DEFAULT 0,                -- VAT credit brought forward
+             sent_at NVARCHAR(40), sent_by NVARCHAR(MAX) NOT NULL DEFAULT '',  -- set = sent to the accountant, lines are locked
              PRIMARY KEY (year, month)
            );
-           -- a deleted sheet row takes its lines along (row ids can be reused); lines of a sent month stay, unlinked
-           CREATE TRIGGER vat_income_gone AFTER DELETE ON income_rows BEGIN
-             DELETE FROM vat_entries WHERE kind = 'sale' AND sheet_row = OLD.id
+           -- a deleted sheet row takes its lines along ; lines of a sent month stay, unlinked
+           GO
+           CREATE TRIGGER vat_income_gone ON income_rows AFTER DELETE AS
+           BEGIN
+             SET NOCOUNT ON;
+             DELETE FROM vat_entries WHERE kind = 'sale' AND sheet_row IN (SELECT id FROM deleted)
                AND NOT EXISTS (SELECT 1 FROM vat_periods p WHERE p.year = vat_entries.year AND p.month = vat_entries.month AND p.sent_at IS NOT NULL);
-             UPDATE vat_entries SET source = 'gone:' || id, sheet_row = NULL WHERE kind = 'sale' AND sheet_row = OLD.id;
+             UPDATE vat_entries SET source = CONCAT('gone:', id), sheet_row = NULL WHERE kind = 'sale' AND sheet_row IN (SELECT id FROM deleted);
            END;
-           CREATE TRIGGER vat_expense_gone AFTER DELETE ON expense_rows BEGIN
-             DELETE FROM vat_entries WHERE kind = 'purchase' AND sheet_row = OLD.id
+           GO
+           CREATE TRIGGER vat_expense_gone ON expense_rows AFTER DELETE AS
+           BEGIN
+             SET NOCOUNT ON;
+             DELETE FROM vat_entries WHERE kind = 'purchase' AND sheet_row IN (SELECT id FROM deleted)
                AND NOT EXISTS (SELECT 1 FROM vat_periods p WHERE p.year = vat_entries.year AND p.month = vat_entries.month AND p.sent_at IS NOT NULL);
-             UPDATE vat_entries SET source = 'gone:' || id, sheet_row = NULL WHERE kind = 'purchase' AND sheet_row = OLD.id;
+             UPDATE vat_entries SET source = CONCAT('gone:', id), sheet_row = NULL WHERE kind = 'purchase' AND sheet_row IN (SELECT id FROM deleted);
            END;
         """;
 
@@ -73,7 +80,7 @@ public sealed class VatReport
     readonly Customers customers;
     VatReport(ModuleContext ctx) { db = ctx.Db; customers = ctx.Core.Customers; }
 
-    string Setting(string key) => db.Get("SELECT value FROM settings WHERE key = ?", key)?.Str("value") ?? "";
+    string Setting(string key) => db.Get("SELECT value FROM settings WHERE [key] = ?", key)?.Str("value") ?? "";
     JsonObject Company()
     {
         var st = J.ParseObject(Setting("receipt_settings"));
@@ -95,9 +102,9 @@ public sealed class VatReport
     List<Doc> SheetDocs(int y, int m)
     {
         var list = new List<Doc>();
-        var receipts = db.All($"SELECT *, {Receipts.TaxDateSql} AS tax_date, COALESCE(json_extract(payment, '$.paid'), 0) AS paid FROM receipts WHERE year = ? AND month = ? AND status = 'issued' ORDER BY id", y, m);
+        var receipts = db.All($"SELECT *, {Receipts.TaxDateSql} AS tax_date, CASE WHEN COALESCE(JSON_VALUE(payment, '$.paid'), '') IN ('', 'false', '0') THEN 0 ELSE 1 END AS paid FROM receipts WHERE year = ? AND month = ? AND status = 'issued' ORDER BY id", y, m);
         var rows = db.All(@"SELECT r.id, r.customer_id, r.renter_name, c.name AS car_name, SUM(x.amount) AS t, MAX(CASE WHEN x.amount <> 0 THEN x.day END) AS last
-            FROM income_rows r JOIN income_cells x ON x.row_id = r.id LEFT JOIN cars c ON c.id = r.car_id WHERE r.year = ? AND r.month = ? GROUP BY r.id HAVING t <> 0 ORDER BY r.sort, r.id", y, m);
+            FROM income_rows r JOIN income_cells x ON x.row_id = r.id LEFT JOIN cars c ON c.id = r.car_id WHERE r.year = ? AND r.month = ? GROUP BY r.id, r.customer_id, r.renter_name, c.name, r.sort HAVING SUM(x.amount) <> 0 ORDER BY r.sort, r.id", y, m);
         var cust = customers.GetMany(rows.Select(r => r.LongN("customer_id")));
         var mode = IncomeMode();
         Doc FromInvoice(Row rc, long? row, string desc, string warn) => new(row is null ? $"receipt:{rc.Long("id")}" : $"income:{row}", "sale", row, null, rc.Str("tax_date"), rc.Str("doc_no"), rc.Str("customer_name"),
@@ -130,7 +137,7 @@ public sealed class VatReport
 
         foreach (var e in db.All(@"SELECT x.row_id, x.day, x.amount, r.description, r.note, c.name AS car_name, COALESCE(mt.garage, i.company, '') AS party
             FROM expense_cells x JOIN expense_rows r ON r.id = x.row_id LEFT JOIN cars c ON c.id = r.car_id
-            LEFT JOIN car_maintenance mt ON r.source = 'maintenance:' || mt.id LEFT JOIN car_insurances i ON r.source = 'insurances:' || i.id
+            LEFT JOIN car_maintenance mt ON r.source = CONCAT('maintenance:', mt.id) LEFT JOIN car_insurances i ON r.source = CONCAT('insurances:', i.id)
             WHERE r.year = ? AND r.month = ? AND x.amount <> 0 ORDER BY x.day, r.sort, r.id", y, m))
             list.Add(new($"expense:{e.Long("row_id")}:{e.Long("day")}", "purchase", e.Long("row_id"), e.Long("day"), Iso(y, m, e.Long("day")), "", e.Str("party"), "", "",
                 string.Join(" · ", new[] { $"{e.Str("description")} {e.Str("car_name")}".Trim(), e.Str("note") }.Where(s => s != "")), J.Round2(e.Dbl("amount")), "exempt"));
@@ -145,7 +152,7 @@ public sealed class VatReport
             AND NOT EXISTS (SELECT 1 FROM vat_periods p WHERE p.year = e.year AND p.month = e.month AND p.sent_at IS NOT NULL)"))
         {
             var to = db.Get(@"SELECT x.day, r.year, r.month FROM expense_cells x JOIN expense_rows r ON r.id = x.row_id WHERE x.row_id = ? AND ABS(x.amount - ?) < 0.004
-                AND NOT EXISTS (SELECT 1 FROM vat_entries v WHERE v.source = 'expense:' || x.row_id || ':' || x.day AND v.edited = 1 AND v.id <> ?) ORDER BY x.day", e.Val("sheet_row"), e.Dbl("source_amount"), e.Val("id"));
+                AND NOT EXISTS (SELECT 1 FROM vat_entries v WHERE v.source = CONCAT('expense:', x.row_id, ':', x.day) AND v.edited = 1 AND v.id <> ?) ORDER BY x.day", e.Val("sheet_row"), e.Dbl("source_amount"), e.Val("id"));
             if (to is null || Sent((int)to.Long("year"), (int)to.Long("month"))) continue;
             var src = $"expense:{e.Long("sheet_row")}:{to.Long("day")}";
             db.Run("DELETE FROM vat_entries WHERE source = ? AND id <> ?", src, e.Val("id"));
@@ -183,8 +190,7 @@ public sealed class VatReport
             if (old is null)
             {
                 foreach (var (k, v) in new (string, object?)[] { ("kind", d.Kind), ("year", y), ("month", m), ("source", d.Source), ("sheet_row", d.Row), ("sheet_day", d.Day) }) c[k] = v;
-                var keys = c.Keys.ToList();
-                db.Run($"INSERT OR IGNORE INTO vat_entries ({string.Join(",", keys)}) VALUES ({Db.Marks(keys.Count)})", [.. keys.Select(k => c[k])]);
+                db.InsertIgnore("vat_entries", [.. c.Select(kv => (kv.Key, kv.Value)), ("created_at", Db.LocalNow())]);
             }
             else
             {
@@ -377,7 +383,7 @@ public sealed class VatReport
         {
             var mode = J.Str(J.Get(req.Body, "mode"));
             if (mode is not ("incl" or "excl")) throw new Exception("ค่าไม่ถูกต้อง");
-            db.Run("INSERT INTO settings (key, value) VALUES ('vat_income_mode', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", mode);
+            db.PutSetting("vat_income_mode", mode);
             return null;
         });
         r.Put("/month/{year}/{month}/carry", req =>
@@ -386,7 +392,7 @@ public sealed class VatReport
             CheckOpen(y, m);
             var v = J.NumNoComma(J.Get(req.Body, "carry_in"));
             if (!J.IsNum(v) || v < 0 || v > 1e10) throw new Exception("ยอดยกมาไม่ถูกต้อง");
-            db.Run("INSERT INTO vat_periods (year, month, carry_in) VALUES (?, ?, ?) ON CONFLICT(year, month) DO UPDATE SET carry_in = excluded.carry_in", y, m, R2((decimal)v));
+            db.Upsert("vat_periods", [("year", y), ("month", m)], ("carry_in", R2((decimal)v)));
             return null;
         });
         r.Put("/month/{year}/{month}/sent", req =>
@@ -394,8 +400,7 @@ public sealed class VatReport
             var (y, m) = YmOf(req);
             var on = J.Truthy(J.Get(req.Body, "sent"));
             if (on) Sync(y, m);
-            db.Run("INSERT INTO vat_periods (year, month, sent_at, sent_by) VALUES (?, ?, ?, ?) ON CONFLICT(year, month) DO UPDATE SET sent_at = excluded.sent_at, sent_by = excluded.sent_by",
-                y, m, on ? DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : null, on ? req.Username : "");
+            db.Upsert("vat_periods", [("year", y), ("month", m)], ("sent_at", on ? DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : null), ("sent_by", on ? req.Username : ""));
             return null;
         });
         r.Get("/month/{year}/{month}/excel", req =>

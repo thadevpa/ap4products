@@ -14,54 +14,55 @@ namespace Ap4.Core;
 
 public sealed class Platform
 {
-    static readonly string[] Migrations =
+    internal static readonly string[] Migrations =
     [
         """
-        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE settings ([key] NVARCHAR(200) NOT NULL PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
         CREATE TABLE tenants (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,       -- folder data/tenants/<id>: never reused
-          code TEXT NOT NULL UNIQUE COLLATE NOCASE,   -- typed at login, used in public links /t/<code>/
-          name TEXT NOT NULL,
-          contact TEXT NOT NULL DEFAULT '',
-          phone TEXT NOT NULL DEFAULT '',
-          email TEXT NOT NULL DEFAULT '',
-          note TEXT NOT NULL DEFAULT '',              -- written by the applicant
-          username TEXT NOT NULL,                     -- first admin account
-          password_hash TEXT NOT NULL DEFAULT '',     -- cleared once the account exists
-          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended','rejected')),
-          reason TEXT NOT NULL DEFAULT '',            -- why rejected / suspended
-          modules TEXT NOT NULL DEFAULT '[]',
-          cycle TEXT NOT NULL DEFAULT 'month' CHECK (cycle IN ('month','year')),
-          custom_price REAL,                          -- special price per month instead of the price list
-          req_modules TEXT NOT NULL DEFAULT '',       -- change asked for by the business, waiting for the owner
-          req_cycle TEXT NOT NULL DEFAULT '',
-          paid_until TEXT NOT NULL DEFAULT '',        -- last day covered (trial included)
-          trial INTEGER NOT NULL DEFAULT 0,           -- 1 until the first bill is paid
-          created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          approved_at TEXT NOT NULL DEFAULT ''
+          id BIGINT IDENTITY(1,1) PRIMARY KEY,       -- folder data/tenants/<id>: never reused
+          code NVARCHAR(100) COLLATE Latin1_General_100_CI_AS NOT NULL UNIQUE,   -- typed at login, used in public links /t/<code>/
+          name NVARCHAR(MAX) NOT NULL,
+          contact NVARCHAR(MAX) NOT NULL DEFAULT '',
+          phone NVARCHAR(MAX) NOT NULL DEFAULT '',
+          email NVARCHAR(MAX) NOT NULL DEFAULT '',
+          note NVARCHAR(MAX) NOT NULL DEFAULT '',              -- written by the applicant
+          username NVARCHAR(200) NOT NULL,                     -- first admin account
+          password_hash NVARCHAR(MAX) NOT NULL DEFAULT '',     -- cleared once the account exists
+          status NVARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended','rejected')),
+          reason NVARCHAR(MAX) NOT NULL DEFAULT '',            -- why rejected / suspended
+          modules NVARCHAR(MAX) NOT NULL DEFAULT '[]',
+          cycle NVARCHAR(20) NOT NULL DEFAULT 'month' CHECK (cycle IN ('month','year')),
+          custom_price FLOAT,                          -- special price per month instead of the price list
+          req_modules NVARCHAR(MAX) NOT NULL DEFAULT '',       -- change asked for by the business, waiting for the owner
+          req_cycle NVARCHAR(20) NOT NULL DEFAULT '',
+          paid_until NVARCHAR(MAX) NOT NULL DEFAULT '',        -- last day covered (trial included)
+          trial BIGINT NOT NULL DEFAULT 0,           -- 1 until the first bill is paid
+          created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120)),
+          approved_at NVARCHAR(40) NOT NULL DEFAULT ''
         );
         CREATE TABLE bills (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          tenant_id INTEGER NOT NULL REFERENCES tenants(id),
-          no TEXT NOT NULL DEFAULT '',
-          cycle TEXT NOT NULL,
-          period_start TEXT NOT NULL, period_end TEXT NOT NULL,
-          lines TEXT NOT NULL DEFAULT '[]',
-          amount REAL NOT NULL, vat REAL NOT NULL, total REAL NOT NULL,
-          status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','review','paid','void')),
-          slip BLOB, slip_mime TEXT NOT NULL DEFAULT '', slip_at TEXT NOT NULL DEFAULT '',
-          refused TEXT NOT NULL DEFAULT '',           -- why the last slip was refused
-          paid_at TEXT NOT NULL DEFAULT '', confirmed_by TEXT NOT NULL DEFAULT '',
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+          id BIGINT IDENTITY(1,1) PRIMARY KEY,
+          tenant_id BIGINT NOT NULL REFERENCES tenants(id),
+          no NVARCHAR(MAX) NOT NULL DEFAULT '',
+          cycle NVARCHAR(20) NOT NULL,
+          period_start NVARCHAR(MAX) NOT NULL, period_end NVARCHAR(MAX) NOT NULL,
+          lines NVARCHAR(MAX) NOT NULL DEFAULT '[]',
+          amount FLOAT NOT NULL, vat FLOAT NOT NULL, total FLOAT NOT NULL,
+          status NVARCHAR(20) NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','review','paid','void')),
+          slip VARBINARY(MAX), slip_mime NVARCHAR(MAX) NOT NULL DEFAULT '', slip_at NVARCHAR(40) NOT NULL DEFAULT '',
+          refused NVARCHAR(MAX) NOT NULL DEFAULT '',           -- why the last slip was refused
+          paid_at NVARCHAR(40) NOT NULL DEFAULT '', confirmed_by NVARCHAR(MAX) NOT NULL DEFAULT '',
+          created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120))
         );
         CREATE INDEX bills_tenant ON bills(tenant_id, status);
         CREATE UNIQUE INDEX bills_open ON bills(tenant_id) WHERE status IN ('unpaid','review');  -- one open bill per business
         """,
     ];
-    const string BillCols = "id, tenant_id, no, cycle, period_start, period_end, lines, amount, vat, total, status, slip IS NOT NULL AS has_slip, slip_at, refused, paid_at, confirmed_by, created_at";
+    const string BillCols = "id, tenant_id, no, cycle, period_start, period_end, lines, amount, vat, total, status, CASE WHEN slip IS NULL THEN 0 ELSE 1 END AS has_slip, slip_at, refused, paid_at, confirmed_by, created_at";
     const int MaxPending = 200;
 
     private readonly Db _db;
+    private readonly DbServer _server;
     private readonly string _dataDir;
     private readonly IServiceProvider _services;
     private readonly IReadOnlyList<Type> _moduleTypes;
@@ -70,12 +71,12 @@ public sealed class Platform
     private readonly ConcurrentDictionary<string, (int count, long until)> _tries = new();
     public TenantHost Owner { get; }
 
-    public Platform(IServiceProvider services, string dataDir, IReadOnlyList<Type> moduleTypes)
+    public Platform(IServiceProvider services, DbServer server, string dataDir, IReadOnlyList<Type> moduleTypes)
     {
-        _services = services; _dataDir = dataDir; _moduleTypes = moduleTypes;
-        _db = new Db(Path.Combine(dataDir, "platform.db"));
+        _services = services; _server = server; _dataDir = dataDir; _moduleTypes = moduleTypes;
+        _db = server.Open("platform");
         _db.Migrate(Migrations);
-        Owner = new TenantHost(services, 0, dataDir, moduleTypes, mapExtra: (e, h) => { MapPublic(e); MapOwner(e); });
+        Owner = new TenantHost(services, server, 0, dataDir, moduleTypes, mapExtra: (e, h) => { MapPublic(e); MapOwner(e); });
         Owner.Auth.Account = u => u.Str("role") != "admin" ? null : new
         {
             owner = true,
@@ -84,7 +85,7 @@ public sealed class Platform
         // started now, not at the first visit: modules may have background work (GPS)
         foreach (var t in _db.All("SELECT id FROM tenants WHERE status IN ('active','suspended')"))
             try { Host(t.Long("id")); } catch (Exception e) { Console.Error.WriteLine($"[tenant {t.Long("id")}] {e}"); }
-        _ = Task.Run(BillLoop);
+        if (BackgroundJobs.Enabled) _ = Task.Run(BillLoop);
     }
 
     // ---------- dates (Thailand) ----------
@@ -100,7 +101,7 @@ public sealed class Platform
     JsonObject Settings()
     {
         var o = (JsonObject)JsonNode.Parse(Defaults)!;
-        foreach (var (k, v) in J.ParseObject(_db.Get("SELECT value FROM settings WHERE key = 'sales'")?.Str("value"))) o[k] = v?.DeepClone();
+        foreach (var (k, v) in J.ParseObject(_db.Get("SELECT value FROM settings WHERE [key] = 'sales'")?.Str("value"))) o[k] = v?.DeepClone();
         return o;
     }
     static decimal Dec(JsonNode? n) => (decimal)J.Round2(J.NumOr0(n));
@@ -150,8 +151,8 @@ public sealed class Platform
         Put("sales", s.ToJsonString());
         return s;
     }
-    void Put(string key, string value) => _db.Run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
-    string Qr() => _db.Get("SELECT value FROM settings WHERE key = 'sales_qr'")?.Str("value") ?? ""; // apart: the price settings are read on every request
+    void Put(string key, string value) => _db.PutSetting(key, value);
+    string Qr() => _db.Get("SELECT value FROM settings WHERE [key] = 'sales_qr'")?.Str("value") ?? ""; // apart: the price settings are read on every request
 
     static string Cut(object? v, int max) { var s = J.Trim(v); return s.Length > max ? s[..max] : s; }
 
@@ -220,7 +221,7 @@ public sealed class Platform
         {
             if (_hosts.TryGetValue(id, out h)) return h;
             var t = Tenant(id);
-            h = new TenantHost(_services, id, Path.Combine(_dataDir, "tenants", id.ToString(CultureInfo.InvariantCulture)), _moduleTypes,
+            h = new TenantHost(_services, _server, id, Path.Combine(_dataDir, "tenants", id.ToString(CultureInfo.InvariantCulture)), _moduleTypes,
                 m => Allowed(id, m), $"/t/{t.Str("code")}", () => Owner.PublicUrl(), (e, host) => MapSubscriber(e, id));
             h.Auth.Account = u => Account(id, u);
             return _hosts[id] = h;
@@ -398,8 +399,8 @@ public sealed class Platform
             if (!J.IsNum(trial) || trial < 0 || trial > 3650 || trial != Math.Floor(trial)) throw new Exception("จำนวนวันทดลองใช้ไม่ถูกต้อง");
             var custom = Custom(b);
             var host = Host(id);
-            host.CoreDb.Run("INSERT OR IGNORE INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')", t.Str("username"), t.Str("password_hash"), t.Str("contact"));
-            var n = _db.Run(@"UPDATE tenants SET status = 'active', reason = '', modules = ?, cycle = ?, custom_price = ?, trial = ?, paid_until = ?, password_hash = '', approved_at = datetime('now')
+            host.CoreDb.InsertIgnore("users", ("username", t.Str("username")), ("password_hash", t.Str("password_hash")), ("display_name", t.Str("contact")), ("role", "admin"));
+            var n = _db.Run(@"UPDATE tenants SET status = 'active', reason = '', modules = ?, cycle = ?, custom_price = ?, trial = ?, paid_until = ?, password_hash = '', approved_at = @utcnow
                       WHERE id = ? AND status = 'pending'", Arr(mods), cycle, custom, trial > 0, Iso(Today.AddDays(trial - 1)), id);
             if (n.Changes == 0) throw new Exception("ใบสมัครนี้ดำเนินการไปแล้ว");
             EnsureBill(id);
@@ -440,7 +441,7 @@ public sealed class Platform
             return null;
         });
 
-        r.Get("/bills", _ => _db.All($"SELECT {BillCols}, (SELECT name FROM tenants t WHERE t.id = tenant_id) AS tenant FROM bills WHERE status <> 'void' ORDER BY id DESC LIMIT 1000").Select(BillOut).ToList());
+        r.Get("/bills", _ => _db.All($"SELECT TOP 1000 {BillCols}, (SELECT name FROM tenants t WHERE t.id = tenant_id) AS tenant FROM bills WHERE status <> 'void' ORDER BY id DESC").Select(BillOut).ToList());
         r.Get("/bills/{id}/slip", req => Slip(req.ParamLong("id"), null));
         r.Post("/bills/{id}/confirm", req =>
         {
@@ -449,7 +450,7 @@ public sealed class Platform
                 var b = _db.Get("SELECT * FROM bills WHERE id = ? AND status IN ('unpaid','review')", req.ParamLong("id")) ?? throw new Exception("บิลนี้ชำระหรือยกเลิกไปแล้ว");
                 var t = Tenant(b.Long("tenant_id"));
                 var start = NextStart(t, Settings()); var end = PeriodEnd(start, b.Str("cycle"));
-                _db.Run("UPDATE bills SET status = 'paid', refused = '', period_start = ?, period_end = ?, paid_at = datetime('now'), confirmed_by = ? WHERE id = ?", Iso(start), Iso(end), req.Username, b.Long("id"));
+                _db.Run("UPDATE bills SET status = 'paid', refused = '', period_start = ?, period_end = ?, paid_at = @utcnow, confirmed_by = ? WHERE id = ?", Iso(start), Iso(end), req.Username, b.Long("id"));
                 _db.Run("UPDATE tenants SET paid_until = ?, trial = 0 WHERE id = ?", Iso(end), t.Long("id"));
             });
             return null;
@@ -512,7 +513,7 @@ public sealed class Platform
         r.Post("/bills/{id}/slip", req =>
         {
             var (bytes, mime) = ReadImage(J.Str(req.Body["image"]), 5_000_000);
-            var n = _db.Run("UPDATE bills SET slip = ?, slip_mime = ?, slip_at = datetime('now'), status = 'review', refused = '' WHERE id = ? AND tenant_id = ? AND status IN ('unpaid','review')",
+            var n = _db.Run("UPDATE bills SET slip = ?, slip_mime = ?, slip_at = @utcnow, status = 'review', refused = '' WHERE id = ? AND tenant_id = ? AND status IN ('unpaid','review')",
                 bytes, mime, req.ParamLong("id"), id);
             if (n.Changes == 0) throw new Exception("บิลนี้ชำระหรือยกเลิกไปแล้ว");
             return null;

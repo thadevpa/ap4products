@@ -9,6 +9,8 @@
 
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="13.20.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.*" />
+    <!-- only for SqliteImport: reading the former .db files -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
   </ItemGroup>
 

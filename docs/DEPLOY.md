@@ -1,7 +1,9 @@
 # ติดตั้งระบบบนเซิร์ฟเวอร์ (.NET)
 
 ระบบฝั่งเซิร์ฟเวอร์เขียนด้วย ASP.NET Core (.NET 10) อยู่ในโฟลเดอร์ `dotnet/`
-หน้าเว็บ (`core/public`, `modules/*/public`) และไฟล์ฐานข้อมูลในโฟลเดอร์ `data` ใช้ร่วมกับเวอร์ชัน Node เดิมได้ทันที ไม่ต้องแปลงข้อมูล
+หน้าเว็บ (`core/public`, `modules/*/public`) ใช้ชุดเดียวกับเวอร์ชัน Node เดิม ข้อมูลเก็บใน SQL Server
+
+**ก่อนเปิดครั้งแรก:** ตั้งค่าการเชื่อมต่อและย้ายข้อมูลเดิมตาม [SQLSERVER.md](SQLSERVER.md)
 
 ## 1. สร้างชุดติดตั้ง (ทำบนเครื่องที่พัฒนา)
 
@@ -72,7 +74,7 @@ sc.exe start AP4
 
 **ทางลัด (Windows Server): สคริปต์ `docs/setup-iis.ps1` ทำขั้นที่ 1–5 และ https ให้ทั้งหมด**
 1. คัดลอกโฟลเดอร์ `publish` และ `setup-iis.ps1` ไปไว้ด้วยกันบน VPS เช่น `C:\deploy\publish` และ `C:\deploy\setup-iis.ps1`
-2. ครั้งแรก ถ้ามีข้อมูลเดิม: คัดลอกโฟลเดอร์ `data` ไปไว้ที่ `C:\ap4\data` ก่อน (ปิดเซิร์ฟเวอร์เดิมก่อน และต้องได้ไฟล์ `.db-wal`, `.db-shm` ไปด้วย)
+2. ครั้งแรก สคริปต์จะให้กรอกรหัสผ่าน SQL Server ใน `C:\ap4\data\sqlserver.json` และย้ายข้อมูลเดิมให้ (ดู [SQLSERVER.md](SQLSERVER.md)) ถ้าข้อมูลเดิมอยู่เครื่องอื่น: คัดลอกโฟลเดอร์ `data` ไปไว้ที่ `C:\ap4\data` ก่อน (ปิดเซิร์ฟเวอร์เดิมก่อน และต้องได้ไฟล์ `.db-wal`, `.db-shm` ไปด้วย)
 3. รันแบบใดแบบหนึ่ง (หน้าต่าง PowerShell ปกติบน Windows Server แสดงภาษาไทยเป็นกล่อง ถ้าอยากอ่านข้อความ ให้รันใน **Windows PowerShell ISE** แบบ Run as Administrator โดยเปลี่ยน `powershell -ExecutionPolicy Bypass -File` เป็น `Set-ExecutionPolicy -Scope Process Bypass -Force; &`):
    - **ยังไม่มีโดเมน (ใช้ IP):** ได้ https ด้วยใบรับรองที่สร้างเอง ข้อมูลเข้ารหัส แต่เบราว์เซอร์จะเตือนว่าไม่เป็นส่วนตัว
      ```powershell
@@ -170,7 +172,8 @@ icacls C:\ap4\data /grant "IIS AppPool\AP4:(OI)(CI)M"
 ข้อผิดพลาดที่พบบ่อย:
 - **500.19 หรือ HTTP Error 500.0 (ไม่รู้จัก AspNetCoreModuleV2):** ยังไม่ได้ติดตั้ง Hosting Bundle หรือยังไม่ได้ `iisreset`
 - **500.30 (เปิดโปรแกรมไม่ขึ้น):** ส่วนมากเกิดจากสิทธิ์โฟลเดอร์ data ในขั้นที่ 4 ให้ดู log
-- **บันทึกข้อมูลไม่ได้ (attempt to write a readonly database):** สิทธิ์โฟลเดอร์ data ไม่พอ ให้ทำขั้นที่ 4
+- **500.30 หลังเปลี่ยนมาใช้ SQL Server:** ยังไม่มี `sqlserver.json` รหัสผ่านผิด หรือยังไม่ได้ย้ายข้อมูลเดิม ข้อความอยู่ใน Event Viewer (ดู [SQLSERVER.md](SQLSERVER.md))
+- **อัปโหลดรูปไม่ได้:** สิทธิ์โฟลเดอร์ data ไม่พอ ให้ทำขั้นที่ 4
 
 **อัปเดตเวอร์ชันใหม่เมื่อใช้ IIS**
 1. หยุดเว็บ: `Stop-WebAppPool AP4`
@@ -219,7 +222,8 @@ C:\ap4\Ap4.Server.exe import-rental "C:\path\ลูกค้ารถเช่�
 | ชื่อ | ความหมาย |
 |---|---|
 | `PORT` | พอร์ตที่เปิดรับ (ค่าเริ่มต้น 3000) |
-| `DATA_DIR` | โฟลเดอร์ฐานข้อมูล (ค่าเริ่มต้น `data` ข้างโปรแกรม) |
+| `ConnectionStrings:Ap4` | การเชื่อมต่อ SQL Server ใช้แทน `sqlserver.json` |
+| `DATA_DIR` | โฟลเดอร์รูปและ `sqlserver.json` (ค่าเริ่มต้น `data` ข้างโปรแกรม) |
 | `HTTPS_REDIRECT` | `true` = พา http ไป https (ตั้งให้โดย setup-iis.ps1 เมื่อมี https · อย่าเปิดถ้าใช้ Cloudflare Tunnel หรือเปิดผ่าน http://localhost) |
 | `HTTPS_PORT` | พอร์ต https ที่ใช้ตอนพาไป (ค่าเริ่มต้น 443) |
 | `ANTHROPIC_API_KEY` | ใช้แทนการใส่ API key ในหน้า AI อ่านรูป |

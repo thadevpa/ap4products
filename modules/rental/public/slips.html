@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>สลิปจากไลน์ · รถเช่า</title>
+<title>สลิปโอนเงิน · รถเช่า</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="rental.css">
 <style>
@@ -22,29 +22,53 @@
   .slip form .amount { width: 110px; text-align: right; }
   .check { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text); margin: 0; }
   .cell-note { font-size: 12px; min-height: 18px; margin-top: 4px; color: var(--expense); }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px 16px; text-align: center; margin-bottom: 14px; background: var(--card, #fff); }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop p { margin: 8px 0 0; }
+  .result { margin-bottom: 14px; } .result table { width: 100%; border-collapse: collapse; } .result td, .result th { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; font-size: 13px; vertical-align: top; }
+  .result td.num, .result th.num { text-align: right; white-space: nowrap; }
+  .ok { color: var(--income, #15803d); font-weight: 600; } .wait { color: #b45309; font-weight: 600; } .bad { color: var(--expense); font-weight: 600; }
+  .matches { margin: 10px 0; } .matches .mt { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .matches .m { display: flex; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; } .matches .m > span { flex: 1; min-width: 0; }
+  .kind { font-size: 12px; font-weight: 600; border-radius: 99px; padding: 2px 10px; white-space: nowrap; } .kind.income { background: #dcfce7; color: #166534; } .kind.expense { background: #fee2e2; color: #991b1b; } .kind.none { background: #e5e7eb; color: #374151; }
+  .kinds { display: inline-flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; } .kinds label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; } .kinds input { width: auto; margin: 0; }
+  .pill { font-size: 11px; border-radius: 99px; padding: 1px 7px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  details.add { margin-top: 8px; } details.add summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+  @media (max-width: 600px) { .result tr:first-child { display: none; } .result tr { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); } .result td { border: 0; padding: 0; overflow-wrap: anywhere; } .result td:last-child { flex-basis: 100%; } }
   @media (max-width: 600px) { .slip { grid-template-columns: 84px 1fr; gap: 10px; } .slip .pic { width: 84px; height: 120px; } }
 </style>
 </head>
 <body>
 <main id="app">
   <div class="page-title">
-    <h1>สลิปจากไลน์</h1>
+    <h1>สลิปโอนเงิน</h1>
     <span class="spacer"></span>
     <button id="setBtn">ตั้งค่า</button>
-    <button class="primary" id="upBtn">อัปโหลดสลิปเอง</button>
-    <input type="file" id="file" accept="image/*" multiple hidden>
+    <button id="allBtn" title="เทียบสลิปที่รอตรวจกับตารางอีกครั้ง หลังกรอกยอดเพิ่ม">จับคู่ใหม่ทั้งหมด</button>
   </div>
+  <div class="drop" id="drop">
+    <div class="kinds" id="upKind" role="radiogroup" aria-label="ประเภทของสลิปที่จะอัปโหลด"><b>สลิปที่จะอัปโหลด</b>
+      <label><input type="radio" name="upKind" value="" checked> แยกให้อัตโนมัติ</label>
+      <label><input type="radio" name="upKind" value="income"> รายรับ (เงินเข้า)</label>
+      <label><input type="radio" name="upKind" value="expense"> รายจ่าย (เงินออก)</label></div>
+    <div></div>
+    <button class="primary" id="upBtn">เลือกไฟล์สลิป</button>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <p class="muted">หรือลากรูปมาวางตรงนี้ เลือกได้หลายไฟล์ (JPG, PNG, WebP) · ระบบจะอ่านยอด แล้วจับคู่กับยอดที่ตรงกันในหน้าบันทึกรายเดือน</p>
+  </div>
+  <div class="card result" id="result" hidden></div>
   <div id="warn"></div>
   <div class="tabs" id="tabs"></div>
+  <div class="tabs" id="kindTabs"></div>
   <div id="list" class="muted">กำลังโหลด…</div>
 </main>
 
 <dialog id="setDlg">
   <form method="dialog" id="setForm" style="max-width:460px">
     <h2 style="margin-top:0;font-size:17px">ตั้งค่าการอ่านสลิป</h2>
-    <label for="acc">บัญชีรับโอนของร้าน (เลขบัญชีหรือพร้อมเพย์ บรรทัดละหนึ่งบัญชี)</label>
+    <label for="acc">บัญชีของร้าน ทั้งที่ใช้รับและจ่ายเงิน (เลขบัญชีหรือพร้อมเพย์ บรรทัดละหนึ่งบัญชี)</label>
     <textarea id="acc" rows="4" style="width:100%"></textarea>
-    <p class="muted" style="font-size:12px;margin:4px 0 12px">สลิปที่โอนเข้าบัญชีอื่นจะไม่ถูกบันทึกเอง</p>
+    <p class="muted" style="font-size:12px;margin:4px 0 12px">ใช้แยกประเภทสลิป: โอนเข้าบัญชีเหล่านี้เป็นรายรับ โอนออกหรือโอนเข้าบัญชีอื่นเป็นรายจ่าย</p>
     <label class="check"><input type="checkbox" id="auto"> บันทึกลงตารางเองเมื่อข้อมูลครบและไม่มีข้อสงสัย</label>
     <label class="check" style="margin-top:8px"><input type="checkbox" id="reply"> ให้บอทตอบลูกค้าว่าได้รับสลิปแล้ว</label>
     <div class="actions"><button type="button" id="setCancel">ปิด</button><button class="primary" id="setSave">บันทึก</button></div>
@@ -54,12 +78,15 @@
 <script type="module">
 import { mountShell, api, esc, toast } from '/shell.js';
 import { money, MONTHS_FULL, be } from './common.js';
-const { user } = await mountShell({ title: 'สลิปจากไลน์' });
+const { user } = await mountShell({ title: 'สลิปโอนเงิน' });
 const $ = id => document.getElementById(id);
 const B = '/api/m/rental/slips';
-const TABS = [['open', 'รอตรวจ'], ['recorded', 'บันทึกแล้ว'], ['duplicate', 'ซ้ำ'], ['rejected', 'ไม่ใช้'], ['not_slip', 'ไม่ใช่สลิป']];
+const TABS = [['open', 'รอตรวจ'], ['matched', 'จับคู่แล้ว'], ['recorded', 'ลงยอดใหม่แล้ว'], ['duplicate', 'ซ้ำ'], ['rejected', 'ไม่ใช้'], ['not_slip', 'ไม่ใช่สลิป']];
+const KINDS = { income: 'รายรับ', expense: 'รายจ่าย', none: 'ยังไม่ระบุประเภท' };
+const kindTag = s => `<span class="kind ${s.kind || 'none'}">${KINDS[s.kind || 'none']}</span>`;
+let kindTab = '';
 const thd = s => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${be(Number(s.slice(0, 4)))}` : '');
-let tab = 'open', settings = null;
+let tab = TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'open', settings = null;
 let touched = false; // something was typed on a card since the last load
 
 // income rows of a month, for the car list (kept while the page is open, reloaded after each change)
@@ -84,7 +111,7 @@ function guess(slip, rows) {
 function card(s) {
   const facts = [
     ['โอนเมื่อ', [thd(s.pay_date), s.pay_time].filter(Boolean).join(' ')],
-    ['ผู้โอน', [s.sender_name, s.sender_bank].filter(Boolean).join(' · ')],
+    ['ผู้โอน', [s.sender_name, s.sender_bank, s.sender_account].filter(Boolean).join(' · ')],
     ['เข้าบัญชี', [s.receiver_name, s.receiver_bank, s.receiver_account].filter(Boolean).join(' · ')],
     ['เลขอ้างอิง', s.ref],
     ['ส่งโดย', `${s.line_name || 'ไม่ทราบชื่อ'}${s.in_group ? ' (ในกลุ่ม)' : ''}${s.linked.length ? ` · ผูกกับ ${s.linked.map(c => c.name).join(', ')}` : ''}`],
@@ -96,12 +123,13 @@ function card(s) {
   el.innerHTML = `
     <a href="${src}" target="_blank" title="เปิดรูปเต็ม">${s.image ? `<img class="pic" src="${src}" loading="lazy" alt="สลิป #${s.id}">` : '<div class="pic"></div>'}</a>
     <div>
-      <div class="head"><span class="amt">${s.amount != null ? money(s.amount) + ' บาท' : 'ไม่มียอดเงิน'}</span><span class="muted">#${s.id}</span></div>
+      <div class="head"><span class="amt">${s.amount != null ? money(s.amount) + ' บาท' : 'ไม่มียอดเงิน'}</span>${kindTag(s)}<span class="muted">#${s.id}</span></div>
       <div class="facts">${facts.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join('')}</div>
       <div class="body"></div>
     </div>`;
   const body = el.querySelector('.body');
   if (s.status === 'recorded') recorded(s, body);
+  else if (s.status === 'matched') matched(s, body);
   else if (s.status === 'reading') body.innerHTML = '<span class="muted">กำลังอ่านสลิป…</span>';
   else if (s.status === 'review' || s.status === 'error') review(s, body);
   else {
@@ -109,6 +137,17 @@ function card(s) {
     body.querySelector('button').onclick = e => act(e.target, s, 'restore');
   }
   return el;
+}
+
+const sheetLink = (kind, y, m, d, car, label) => `<a href="month.html?y=${y}&m=${m}">${kind === 'expense' ? 'รายจ่าย' : 'รายรับ'} · ${esc(car || 'ทั่วไป')} · ${esc(label || (kind === 'expense' ? 'ไม่ระบุรายการ' : 'ไม่ระบุผู้เช่า'))} · ${d} ${MONTHS_FULL[m - 1]} ${be(y)}</a>`;
+const matchLink = s => (s.matched_in ? sheetLink(s.match_kind, s.matched_in.year, s.matched_in.month, s.match_day, s.matched_in.car_name, s.matched_in.label) : '');
+
+function matched(s, body) {
+  const m = s.matched_in;
+  body.innerHTML = `${m ? `<div><span class="ok">✓ ยอดตรงกับ</span> ${matchLink(s)}</div>` : '<div class="why err">แถวที่เคยจับคู่ถูกลบไปแล้ว</div>'}
+    ${m && !m.same ? `<div class="why err">ยอดในตารางถูกแก้หลังจับคู่ ตอนนี้เป็น ${m.amount == null ? 'ช่องว่าง' : money(m.amount)}</div>` : ''}
+    <div class="muted" style="font-size:12px;margin:4px 0 8px">จับคู่โดย ${esc(s.matched_by)}</div><button>ยกเลิกการจับคู่</button>`;
+  body.querySelector('button').onclick = e => act(e.target, s, 'unmatch');
 }
 
 function recorded(s, body) {
@@ -124,21 +163,29 @@ async function review(s, body) {
   const canLink = s.from_line && !s.in_group && !s.linked.length;
   body.innerHTML = `${s.reason ? `<div class="why ${s.status === 'error' ? 'err' : ''}">${esc(s.reason)}</div>` : ''}
     <form>
+      <div><label>ประเภท</label><select name="kind">${[['', s.kind_by || !s.kind ? 'แยกอัตโนมัติ' : `${KINDS[s.kind]} (อัตโนมัติ)`], ['income', 'รายรับ'], ['expense', 'รายจ่าย']].map(([k, l]) => `<option value="${k}" ${k === (s.kind_by ? s.kind : '') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label>วันที่โอน</label><input type="date" name="date" value="${esc(s.pay_date)}" required></div>
       <div><label>ยอดเงิน</label><input class="amount" name="amount" inputmode="decimal" value="${s.amount ?? ''}" required></div>
-      <div class="car"><label>รถ / ผู้เช่า</label><select name="row_id" required></select></div>
-      <button class="primary">บันทึกยอด</button>
       <button type="button" data-a="reject">ไม่ใช้</button>
       <button type="button" data-a="read">อ่านใหม่</button>
     </form>
+    <div class="matches"></div>
+    ${s.kind === 'expense' ? '<div class="muted" style="font-size:13px">ถ้ายังไม่ได้ลงรายจ่ายนี้ ให้กรอกที่ <a href="month.html">หน้าบันทึกรายเดือน</a> แล้วกลับมากด จับคู่ใหม่ทั้งหมด</div>' : ''}
+    <details class="add" ${s.kind === 'expense' ? 'hidden' : ''}><summary>ไม่มีในตาราง? ลงเป็นรายรับใหม่</summary>
+    <form class="rec">
+      <div class="car"><label>รถ / ผู้เช่า</label><select name="row_id" required></select></div>
+      <button class="primary">ลงยอดใหม่</button>
+    </form>
     <div class="cell-note"></div>
-    ${canLink ? `<label class="check"><input type="checkbox" class="link"> ผูกไลน์ "${esc(s.line_name || 'นี้')}" กับผู้เช่าที่เลือก (สลิปครั้งต่อไปจะบันทึกเอง และใบแจ้งหนี้จะส่งไปไลน์นี้)</label>` : ''}`;
-  const f = body.querySelector('form'), sel = f.elements.row_id, note = body.querySelector('.cell-note');
+    ${canLink ? `<label class="check"><input type="checkbox" class="link"> ผูกไลน์ "${esc(s.line_name || 'นี้')}" กับผู้เช่าที่เลือก (สลิปครั้งต่อไปจะบันทึกเอง และใบแจ้งหนี้จะส่งไปไลน์นี้)</label>` : ''}</details>`;
+  const f = body.querySelector('form'), rec = body.querySelector('form.rec'), sel = rec.elements.row_id, note = body.querySelector('.cell-note');
   let rows = [];
+  // the same transfer was used before: ask first. null = stop
+  const askTwice = () => (!['recorded', 'matched'].includes(s.twin?.status) ? {} : confirm(`สลิปนี้น่าจะเป็นใบเดียวกับ #${s.twin.id} ที่ใช้ไปแล้ว ใช้ซ้ำอีกหรือไม่?`) ? { force: true } : null);
   const showCell = () => {
     const r = rows.find(x => x.id === Number(sel.value)), d = Number(f.elements.date.value.slice(8, 10));
     const c = r?.cells[d];
-    note.textContent = !c ? '' : c.amount != null ? `วันที่ ${d} มียอด ${money(c.amount)} อยู่แล้ว ถ้าบันทึกจะบวกเพิ่ม (ถ้าเป็นยอดของสลิปนี้ ให้กด ไม่ใช้)`
+    note.textContent = !c ? '' : c.amount != null ? `วันที่ ${d} มียอด ${money(c.amount)} อยู่แล้ว ถ้าบันทึกจะบวกเพิ่ม`
       : `วันที่ ${d} ใส่ "${c.mark}" ไว้ ถ้าบันทึกจะถูกแทนด้วยยอดเงิน`;
   };
   const fill = async () => {
@@ -156,20 +203,42 @@ async function review(s, body) {
     } catch (err) { sel.innerHTML = '<option value="">โหลดรายชื่อรถไม่ได้</option>'; toast(err.message, true); }
     showCell();
   };
-  f.elements.date.onchange = fill;
+  // amounts already in the sheet that equal this slip's
+  const box = body.querySelector('.matches');
+  const search = async () => {
+    const date = f.elements.date.value, amount = f.elements.amount.value;
+    if (!date || !amount.trim()) { box.innerHTML = '<div class="muted" style="font-size:13px">ใส่วันที่โอนและยอดเงิน เพื่อหารายการที่ตรงกัน</div>'; return; }
+    try {
+      const list = await api(`${B}/${s.id}/candidates?date=${encodeURIComponent(date)}&amount=${encodeURIComponent(amount)}`);
+      if (f.elements.date.value !== date || f.elements.amount.value !== amount) return;
+      box.innerHTML = !list.length ? `<div class="muted" style="font-size:13px">ไม่พบ${s.kind ? KINDS[s.kind] : ''}ยอดนี้ในหน้าบันทึกรายเดือน (ค้น 31 วันก่อนและหลังวันที่โอน ไม่รวมรายการที่มีสลิปแล้ว)</div>`
+        : `<div class="mt">รายการที่ยอดตรงกัน ${list.length === 30 ? '30 รายการแรก' : list.length + ' รายการ'}</div>` + list.map((c, i) => {
+          const [y, m, d] = c.date.split('-').map(Number);
+          return `<div class="m"><span>${sheetLink(c.kind, y, m, d, c.car_name, c.label)} ${c.named ? '<b class="pill">ชื่อตรงกับผู้โอน</b> ' : ''}<b class="pill">${c.diff === 0 ? 'วันเดียวกัน' : `${c.diff < 0 ? 'ก่อน' : 'หลัง'}วันโอน ${Math.abs(c.diff)} วัน`}</b></span><button data-i="${i}" class="${i === 0 && (c.named || list.length === 1) ? 'primary' : ''}">จับคู่</button></div>`;
+        }).join('');
+      box.querySelectorAll('button').forEach(b => { b.onclick = () => {
+        const c = list[+b.dataset.i], again = askTwice();
+        if (again) act(b, s, 'match', { kind: c.kind, row_id: c.row_id, day: c.day, date, amount, ...again });
+      }; });
+    } catch (err) { box.textContent = err.message; }
+  };
+  f.elements.date.onchange = () => { fill(); search(); };
+  f.elements.amount.onchange = search;
+  f.onsubmit = e => { e.preventDefault(); search(); };
+  f.elements.kind.onchange = e => act(e.target, s, 'kind', { kind: e.target.value });
   sel.onchange = showCell;
-  f.onsubmit = e => {
+  rec.onsubmit = e => {
     e.preventDefault();
-    let force = false;
-    if (s.twin?.status === 'recorded') { if (!confirm(`สลิปนี้น่าจะเป็นใบเดียวกับ #${s.twin.id} ที่บันทึกไปแล้ว บันทึกซ้ำอีกหรือไม่?`)) return; force = true; }
-    act(f.querySelector('.primary'), s, 'record', { row_id: Number(sel.value), date: f.elements.date.value, amount: f.elements.amount.value, force, link: !!body.querySelector('.link')?.checked });
+    if (!f.reportValidity()) return;
+    const again = askTwice();
+    if (again) act(rec.querySelector('.primary'), s, 'record', { row_id: Number(sel.value), date: f.elements.date.value, amount: f.elements.amount.value, ...again, link: !!body.querySelector('.link')?.checked });
   };
   body.querySelector('[data-a=reject]').onclick = e => act(e.target, s, 'reject');
   body.querySelector('[data-a=read]').onclick = e => act(e.target, s, 'read');
-  await fill();
+  await Promise.all([fill(), search()]);
 }
 
-const DONE = { record: 'บันทึกยอดแล้ว', undo: 'ยกเลิกการบันทึกแล้ว', reject: 'ย้ายไป "ไม่ใช้" แล้ว', restore: 'นำกลับมารอตรวจแล้ว', read: 'อ่านใหม่แล้ว' };
+const DONE = { kind: 'เปลี่ยนประเภทแล้ว', match: 'จับคู่แล้ว', unmatch: 'ยกเลิกการจับคู่แล้ว', record: 'บันทึกยอดแล้ว', undo: 'ยกเลิกการบันทึกแล้ว', reject: 'ย้ายไป "ไม่ใช้" แล้ว', restore: 'นำกลับมารอตรวจแล้ว', read: 'อ่านใหม่แล้ว' };
 async function act(btn, s, name, body = {}) {
   btn.disabled = true;
   try { await api(`${B}/${s.id}/${name}`, { method: 'POST', body }); toast(DONE[name]); await load(); }
@@ -177,15 +246,18 @@ async function act(btn, s, name, body = {}) {
 }
 
 async function load() {
-  const data = await api(`${B}?status=${tab}`);
+  const data = await api(`${B}?status=${tab}&kind=${kindTab}`);
   settings = data.settings; months = {}; touched = false;
   const n = data.counts, count = k => (k === 'open' ? (n.review || 0) + (n.error || 0) + (n.reading || 0) : n[k] || 0);
   $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-k="${k}" class="${k === tab ? 'on' : ''}">${l} ${count(k)}</button>`).join('');
-  $('tabs').querySelectorAll('button').forEach(b => { b.onclick = () => { tab = b.dataset.k; load(); }; });
+  $('tabs').querySelectorAll('button').forEach(b => { b.onclick = () => { tab = b.dataset.k; history.replaceState(null, '', '#' + tab); load(); }; });
+  const k = data.kinds, all = Object.values(k).reduce((a, b) => a + b, 0);
+  $('kindTabs').innerHTML = [['', 'ทุกประเภท', all], ...Object.entries(KINDS).map(([id, l]) => [id, l, k[id] || 0])].map(([id, l, c]) => `<button data-k="${id}" class="${id === kindTab ? 'on' : ''}">${l} ${c}</button>`).join('');
+  $('kindTabs').querySelectorAll('button').forEach(b => { b.onclick = () => { kindTab = b.dataset.k; load(); }; });
   const miss = [
-    !settings.ai && 'ยังไม่ได้ตั้ง API key ของ AI (ตั้งค่าระบบ › AI อ่านรูป)',
-    !settings.line && 'ยังไม่ได้เชื่อมต่อ LINE (ตั้งค่าระบบ › LINE)',
-    !settings.accounts.length && 'ยังไม่ได้ใส่บัญชีรับโอนของร้าน (ปุ่ม ตั้งค่า) สลิปทุกใบจะรอตรวจ',
+    !settings.ai && 'ยังไม่ได้ตั้ง API key ของ AI (ตั้งค่าระบบ › AI อ่านรูป) ระบบจึงอ่านยอดเองไม่ได้ แต่อัปโหลดแล้วพิมพ์วันที่และยอดเพื่อจับคู่ได้',
+    settings.from_line && !settings.line && 'ยังไม่ได้เชื่อมต่อ LINE (ตั้งค่าระบบ › LINE)',
+    !settings.accounts.length && 'ยังไม่ได้ใส่บัญชีของร้าน (ปุ่ม ตั้งค่า) ระบบจึงแยกรายรับกับรายจ่ายจากเลขบัญชีไม่ได้ ให้เลือกประเภทตอนอัปโหลด หรือเลือกที่สลิปแต่ละใบ',
   ].filter(Boolean);
   $('warn').innerHTML = miss.map(m => `<div class="why">${esc(m)}</div>`).join('');
   $('list').className = '';
@@ -201,21 +273,50 @@ async function shrink(file) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.9);
 }
-$('upBtn').onclick = () => $('file').click();
-$('file').onchange = async () => {
-  const files = [...$('file').files];
-  $('file').value = '';
-  $('upBtn').disabled = true;
-  let bad = 0;
+const outcome = s => (s.status === 'matched' ? `<span class="ok">✓ จับคู่แล้ว</span> ${matchLink(s)}`
+  : s.status === 'duplicate' ? `<span class="bad">ซ้ำ</span> ${esc(s.reason)}`
+  : s.status === 'not_slip' ? '<span class="bad">ไม่ใช่สลิปโอนเงิน</span>'
+  : `<span class="${s.status === 'error' ? 'bad' : 'wait'}">${s.status === 'error' ? 'อ่านไม่ได้' : 'รอตรวจ'}</span> ${esc(s.reason)}`);
+let busy = false;
+async function upload(files) {
+  if (busy || !files.length) return;
+  const kind = document.querySelector('[name=upKind]:checked').value;
+  busy = true; $('upBtn').disabled = true;
+  const lines = files.map(f => ({ name: f.name, html: '<span class="muted">รอ…</span>' }));
+  const show = () => {
+    const n = lines.filter(l => l.slip?.status === 'matched').length, done = lines.filter(l => l.done).length;
+    $('result').hidden = false;
+    $('result').innerHTML = `<b>${done < lines.length ? `กำลังอ่าน ${done + 1}/${lines.length}…` : `อ่านแล้ว ${lines.length} ไฟล์ · จับคู่ได้ ${n}`}</b>
+      <table><tr><th>ไฟล์</th><th>ประเภท</th><th class="num">ยอดในสลิป</th><th>วันที่โอน</th><th>ผล</th></tr>${lines.map(l => `<tr>
+      <td>${l.slip?.image ? `<a href="${B}/${l.slip.id}/image" target="_blank">${esc(l.name)}</a>` : esc(l.name)}</td><td>${l.slip ? kindTag(l.slip) : ''}</td><td class="num">${l.slip?.amount != null ? money(l.slip.amount) : ''}</td>
+      <td>${l.slip ? thd(l.slip.pay_date) : ''}</td><td>${l.html}</td></tr>`).join('')}</table>`;
+  };
   for (const [i, f] of files.entries()) {
-    $('upBtn').textContent = `กำลังอ่าน ${i + 1}/${files.length}…`;
-    try { await api(`${B}/upload`, { method: 'POST', body: { image: await shrink(f) } }); }
-    catch (err) { bad++; toast(`${f.name}: ${err.message}`, true); }
+    lines[i].html = '<span class="muted">กำลังอ่าน…</span>'; show();
+    try {
+      let image;
+      try { image = await shrink(f); } catch { throw new Error('เปิดรูปไม่ได้ (ใช้ JPG, PNG หรือ WebP)'); }
+      lines[i].slip = await api(`${B}/upload`, { method: 'POST', body: { image, kind } }); lines[i].html = outcome(lines[i].slip);
+    } catch (err) { lines[i].html = `<span class="bad">ไม่สำเร็จ</span> ${esc(err.message)}`; }
+    lines[i].done = true; show();
   }
-  $('upBtn').disabled = false; $('upBtn').textContent = 'อัปโหลดสลิปเอง';
-  if (files.length > bad) toast(`อ่านแล้ว ${files.length - bad} รูป`);
-  tab = 'open';
+  busy = false; $('upBtn').disabled = false;
+  tab = lines.every(l => l.slip?.status === 'matched') ? 'matched' : 'open'; kindTab = '';
   load();
+}
+$('upBtn').onclick = () => $('file').click();
+$('file').onchange = () => { const files = [...$('file').files]; $('file').value = ''; upload(files); };
+const drop = $('drop');
+// a picture dropped next to the box must not replace the page
+addEventListener('dragover', e => { e.preventDefault(); drop.classList.toggle('over', drop.contains(e.target)); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (drop.contains(e.target)) upload([...e.dataTransfer.files]); });
+addEventListener('beforeunload', e => { if (busy) e.preventDefault(); });
+$('allBtn').onclick = async () => {
+  $('allBtn').disabled = true;
+  try { const { matched: n } = await api(`${B}/match-all`, { method: 'POST', body: {} }); toast(n ? `จับคู่เพิ่ม ${n} ใบ` : 'ไม่มีสลิปที่จับคู่เพิ่มได้'); await load(); }
+  catch (err) { toast(err.message, true); }
+  $('allBtn').disabled = false;
 };
 
 // ---------- settings (admin) ----------
@@ -233,9 +334,9 @@ $('setForm').onsubmit = async e => {
   } catch (err) { toast(err.message, true); }
 };
 
-try { await load(); } catch (err) { // e.g. the feature is switched off
+try { await load(); } catch (err) {
   $('list').innerHTML = `<div class="card">${esc(err.message)}</div>`;
-  $('upBtn').hidden = $('setBtn').hidden = true;
+  $('drop').hidden = $('allBtn').hidden = $('setBtn').hidden = true;
   throw err;
 }
 // new slips arrive by themselves: refresh while nothing on the page is being edited

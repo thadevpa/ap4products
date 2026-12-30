@@ -28,22 +28,22 @@ public sealed class Customers
     {
         var uniq = ids.Where(i => i is > 0 or < 0).Select(i => i!.Value).Distinct().ToList();
         if (uniq.Count == 0) return [];
-        return _db.All($"SELECT * FROM customers WHERE id IN ({Db.Marks(uniq.Count)})", [.. uniq.Cast<object?>()])
+        return Db.Chunk(uniq).SelectMany(part => _db.All($"SELECT * FROM customers WHERE id IN ({Db.Marks(part.Length)})", part))
             .ToDictionary(r => r.Long("id"));
     }
     public Dictionary<long, Row> GetMany(IEnumerable<long> ids) => GetMany(ids.Select(i => (long?)i));
 
     public List<Row> Search(string q = "", int limit = 50, string rentType = "", string group = "")
     {
-        var like = $"%{Clean(q)}%";
+        var like = $"%{Clean(q).Replace("[", "[[]")}%";
         var t = rentType == "none" ? "" : Value("rent_type", rentType);
-        var where = new List<string> { "(name LIKE ? OR nickname LIKE ? OR phone LIKE ?)" };
+        var where = new List<string> { "(LOWER(name) LIKE LOWER(?) OR LOWER(nickname) LIKE LOWER(?) OR LOWER(phone) LIKE LOWER(?))" };
         var args = new List<object?> { like, like, like };
         if (rentType != "") { where.Add("rent_type = ?"); args.Add(t); }
         if (group == "none") where.Add("groups = ''");
         else if (group != "") { where.Add("groups LIKE ?"); args.Add($"%,{group},%"); }
         args.Add(limit);
-        return _db.All($"SELECT * FROM customers WHERE {string.Join(" AND ", where)} ORDER BY name LIMIT ?", [.. args]);
+        return _db.All($"SELECT * FROM customers WHERE {string.Join(" AND ", where)} ORDER BY name, id OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY", [.. args]);
     }
 
     /// <summary>data: field -> value (missing fields become '').</summary>
@@ -60,7 +60,7 @@ public sealed class Customers
     {
         var n = Clean(name);
         if (n == "") return null;
-        return _db.Get("SELECT * FROM customers WHERE name = ? ORDER BY id LIMIT 1", n) ?? Create(new Dictionary<string, object?> { ["name"] = n });
+        return _db.Get("SELECT TOP 1 * FROM customers WHERE name = ? ORDER BY id", n) ?? Create(new Dictionary<string, object?> { ["name"] = n });
     }
 
     /// <summary>Updates only the fields given with non-empty values; used by modules to keep customer details current.</summary>
@@ -69,7 +69,7 @@ public sealed class Customers
         if (Get(id) is null) return null;
         var keys = Fields.Where(f => data.ContainsKey(f) && Clean(data[f]) != "").ToList();
         if (keys.Count > 0)
-            _db.Run($"UPDATE customers SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = datetime('now') WHERE id = ?",
+            _db.Run($"UPDATE customers SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = @utcnow WHERE id = ?",
                 [.. keys.Select(k => (object?)Value(k, data[k])), id]);
         return Get(id);
     }
@@ -78,7 +78,7 @@ public sealed class Customers
     public void AddGroup(long? id, string key)
     {
         if (id is null or 0 || !KeyRx.IsMatch(key)) return;
-        _db.Run("UPDATE customers SET groups = CASE WHEN groups = '' THEN ',' || ? || ',' ELSE groups || ? || ',' END WHERE id = ? AND groups NOT LIKE ?",
+        _db.Run("UPDATE customers SET groups = CASE WHEN groups = '' THEN CONCAT(',', ?, ',') ELSE CONCAT(groups, ?, ',') END WHERE id = ? AND groups NOT LIKE ?",
             key, key, id, $"%,{key},%");
     }
 
@@ -115,7 +115,7 @@ public sealed class Customers
             var c = Get(req.ParamLong("id")) ?? throw new HttpError(404, "ไม่พบลูกค้า");
             var d = Fields.ToDictionary(f => f, f => J.Has(req.Body, f) ? Value(f, req.Body[f]) : c.Str(f));
             if (d["name"] == "") throw new HttpError(400, "ต้องระบุชื่อลูกค้า");
-            _db.Run($"UPDATE customers SET {string.Join(", ", Fields.Select(f => $"{f} = ?"))}, updated_at = datetime('now') WHERE id = ?",
+            _db.Run($"UPDATE customers SET {string.Join(", ", Fields.Select(f => $"{f} = ?"))}, updated_at = @utcnow WHERE id = ?",
                 [.. Fields.Select(f => (object?)d[f]), c.Long("id")]);
             if (req.Body["groups"] is JsonArray g) SetGroups(c.Long("id"), g);
             return Get(c.Long("id"));

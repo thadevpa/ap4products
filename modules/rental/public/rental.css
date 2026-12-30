@@ -137,3 +137,5 @@ table.summary td:first-child { background: #fff; }
 #eInv summary { cursor: pointer; color: var(--accent); font-size: 13px; }
 #entryForm [hidden] { display: none !important; }
 td:has(> .vat-tag) { position: relative; } .vat-tag { position: absolute; left: 2px; top: 0; font-size: 9px; line-height: 11px; font-weight: 700; color: #1765cc; } .vat-tag.part { color: #b45309; }
+/* link to the transfer slip of an amount */
+td:has(> .slip-tag) { position: relative; } .slip-tag { position: absolute; left: 2px; top: 0; font-size: 9px; line-height: 12px; font-weight: 700; color: #15803d; text-decoration: none; } .vat-tag ~ .slip-tag { left: 12px; } .slip-tag:hover { text-decoration: underline; }

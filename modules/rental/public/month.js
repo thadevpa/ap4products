@@ -50,7 +50,7 @@ function dayColumns() {
       headHtml: `${d}<small>${WEEKDAYS[new Date(year, month - 1, d).getDay()]}</small>`,
       headCls: isWeekend(d) ? 'weekend' : '',
       raw: row => { const c = row.cells[d]; return c ? (c.mark ?? c.amount) : ''; },
-      display: row => { const c = row.cells[d]; return c ? esc(c.mark ?? money(c.amount)) : ''; },
+      display: row => { const c = row.cells[d]; return c ? esc(c.mark ?? money(c.amount)) + slipTag(row, d) : ''; },
       cls: row => (row.cells[d]?.mark ? 'mark ' : '') + (isWeekend(d) ? 'weekend' : ''),
     };
   });
@@ -82,7 +82,7 @@ const incomeGrid = new Grid(document.getElementById('incomeGrid'), { // rows alt
   footer: [totalFooter(() => data.income, 'รวมรายได้')],
   onChange: ch => saveChanges('income', ch),
   onColor: ch => saveColors('income', ch),
-  menuItems: (row, col) => (col.type === 'day' ? [{ label: `💬 แจ้งยอดค้างทาง LINE (วันที่ ${col.day})`, run: () => openNotice(row, col.day) }] : []),
+  menuItems: (row, col) => (col.type === 'day' ? [...slipMenu(row, col.day), { label: `💬 แจ้งยอดค้างทาง LINE (วันที่ ${col.day})`, run: () => openNotice(row, col.day) }] : []),
   onAction: (act, row) => rowAction('income', act, row),
 });
 
@@ -101,7 +101,7 @@ const expenseGrid = new Grid(document.getElementById('expenseGrid'), {
   footer: [totalFooter(() => data.expense, 'รวมรายจ่าย')],
   onChange: ch => saveChanges('expense', ch),
   onColor: ch => saveColors('expense', ch),
-  menuItems: (row, col) => (col.type === 'day' && row.cells[col.day]?.amount > 0 ? [{ label: `🧾 กรอก/แก้ไข VAT (วันที่ ${col.day})`, run: () => openVat(row, col.day) }] : []),
+  menuItems: (row, col) => (col.type === 'day' && row.cells[col.day]?.amount > 0 ? [...slipMenu(row, col.day), { label: `🧾 กรอก/แก้ไข VAT (วันที่ ${col.day})`, run: () => openVat(row, col.day) }] : []),
   onAction: (act, row) => rowAction('expense', act, row),
 });
 expenseGrid.wrap.querySelector('table')?.classList.add('expense');
@@ -125,10 +125,23 @@ function vatTag(row, day) {
   if (!v?.vat || !row.cells[day]?.amount) return '';
   return `<span class="vat-tag${v.claim && !v.warn ? '' : ' part'}" title="VAT ${money(v.vat)} บาท${v.warn ? ` · ${esc(v.warn)}` : v.claim ? ` · ใบกำกับ ${esc(v.doc_no)}` : ' · ยังไม่ใช้เครดิตภาษีซื้อ'}">V</span>`;
 }
+// transfer slips matched to (or recorded in) a cell: 'income:row:day' -> slip ids
+let slipCells = new Map();
+const slipsOf = (row, day) => (row.cells[day]?.amount ? slipCells.get(`${data.income.includes(row) ? 'income' : 'expense'}:${row.id}:${day}`) || [] : []);
+const slipUrl = id => `${API}/slips/${id}/image`;
+function slipTag(row, day) {
+  const ids = slipsOf(row, day);
+  return ids.length ? `<a class="slip-tag" href="${slipUrl(ids[0])}" target="_blank" title="เปิดดูสลิป${ids.length > 1 ? ` (มี ${ids.length} ใบ คลิกขวาเพื่อเลือก)` : ''}">สลิป</a>` : '';
+}
+const slipMenu = (row, day) => slipsOf(row, day).map(id => ({ label: `📎 เปิดดูสลิป #${id}`, run: () => window.open(slipUrl(id), '_blank') }));
+const loadSlips = async () => {
+  slipCells = new Map();
+  for (const s of await api(`${API}/slips/month/${year}/${month}`)) { const k = `${s.kind}:${s.row_id}:${s.day}`; slipCells.set(k, [...(slipCells.get(k) || []), s.id]); }
+};
 const loadVat = async () => { vatCells = new Map((await api(`${API}/vat/cells/${year}/${month}`)).map(v => [`${v.row_id}:${v.day}`, v])); };
 
 async function load() {
-  await loadVat().catch(err => toast(err.message, true));
+  await Promise.all([loadVat(), loadSlips()].map(p => p.catch(err => toast(err.message, true))));
   data = await api(`${API}/month/${year}/${month}`);
   const custs = await api(`${API}/customers`);
   document.getElementById('customerList').innerHTML = custs.map(c => `<option value="${esc(c.name)}">`).join('');

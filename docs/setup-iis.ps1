@@ -145,13 +145,46 @@ if ($svc) {
 } else { Ok 'ไม่มี' }
 
 # ---------- 4. files ----------
-Step 4 'คัดลอกโปรแกรม'
+Step 4 'ฐานข้อมูล SQL Server และคัดลอกโปรแกรม'
+# login of the SQL Server: ConnectionStrings:Ap4 in appsettings.json, or <data>\sqlserver.json (typed in by the administrator, never by
+# this script). Checked before the web site is stopped, so a missing password does not take it down.
+New-Item -ItemType Directory -Force $DataDir | Out-Null
+$sqlFile = Join-Path $DataDir 'sqlserver.json'
+$appJson = Join-Path $AppDir 'appsettings.json'
+$sqlConn = ''
+if (Test-Path $appJson) { $sqlConn = "$((Get-Content $appJson -Raw -Encoding UTF8 | ConvertFrom-Json).ConnectionStrings.Ap4)" }
+if (-not $sqlConn) {
+  if (-not (Test-Path $sqlFile)) {
+    $blank = [ordered]@{ server = 'localhost'; database = 'AP4'; user = ''; password = ''; trust_certificate = $true }
+    [IO.File]::WriteAllText($sqlFile, ($blank | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+  }
+  # only administrators may read the password (the web site gets its right in step 6)
+  & icacls $sqlFile /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' /Q | Out-Null
+  try { $sql = Get-Content $sqlFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Fail "$sqlFile เขียนรูปแบบไม่ถูกต้อง (ถ้ารหัสผ่านมี \ ให้พิมพ์เป็น \\)" }
+  if (-not $sql.user -or -not $sql.password) {
+    Fail "ยังไม่ได้กรอก user และ password ของ SQL Server — เปิด $sqlFile ด้วย Notepad (Run as Administrator) กรอก บันทึก แล้วรันสคริปต์นี้อีกครั้ง (เว็บเดิมยังเปิดอยู่ตามปกติ)"
+  }
+}
 $poolExists = Test-Path "IIS:\AppPools\$SiteName"
 if ($poolExists -and (Get-WebAppPoolState $SiteName).Value -ne 'Stopped') {
   Stop-WebAppPool $SiteName
   $deadline = (Get-Date).AddSeconds(30)
   while ((Get-WebAppPoolState $SiteName).Value -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
   Ok 'หยุดเว็บชั่วคราวแล้ว'
+}
+# former SQLite files: move them with the new program before the old one is replaced; when it fails the old version starts again
+if ((Test-Path (Join-Path $DataDir 'core.db')) -and -not (Test-Path (Join-Path $DataDir 'sqlserver-moved.json'))) {
+  Info 'ย้ายข้อมูลเดิม (SQLite) เข้า SQL Server…'
+  $env:DATA_DIR = $DataDir
+  if ($sqlConn) { $env:ConnectionStrings__Ap4 = $sqlConn }
+  & (Join-Path $(if ($Source) { $Source } else { $AppDir }) 'Ap4.Server.exe') migrate-sqlite
+  $moved = $LASTEXITCODE
+  Remove-Item Env:DATA_DIR, Env:ConnectionStrings__Ap4 -ErrorAction SilentlyContinue
+  if ($moved -ne 0) {
+    if ($poolExists -and $Source) { Start-WebAppPool $SiteName }
+    Fail 'ย้ายข้อมูลไม่สำเร็จ (เหตุผลอยู่บรรทัดบน) ข้อมูลเดิมไม่ถูกแก้ และโปรแกรมรุ่นเดิมยังอยู่ — แก้ปัญหาแล้วรันสคริปต์นี้อีกครั้ง'
+  }
+  Ok 'ย้ายข้อมูลแล้ว ไฟล์ .db เดิมยังอยู่ครบ'
 }
 New-Item -ItemType Directory -Force $AppDir | Out-Null
 if ($Source) {
@@ -171,11 +204,7 @@ Step 5 'โฟลเดอร์ข้อมูล'
 New-Item -ItemType Directory -Force $DataDir | Out-Null
 $logs = Join-Path $AppDir 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
-if (-not (Get-ChildItem $DataDir -Filter *.db -ErrorAction SilentlyContinue)) {
-  Warn "ยังไม่มีฐานข้อมูลใน $DataDir — ระบบจะสร้างฐานข้อมูลใหม่ว่างๆ"
-  Warn 'ถ้ามีข้อมูลเดิม: กด Ctrl+C หยุดสคริปต์ภายใน 10 วินาที คัดลอกโฟลเดอร์ data มาไว้ก่อน (รวมไฟล์ .db-wal, .db-shm) แล้วรันใหม่'
-  Start-Sleep -Seconds 10
-} else { Ok "พบฐานข้อมูลเดิมใน $DataDir" }
+Ok "โฟลเดอร์ $DataDir พร้อมแล้ว"
 
 # ---------- 6. app pool + site ----------
 Step 6 "Application Pool และเว็บไซต์ '$SiteName'"
@@ -184,7 +213,7 @@ $pool = "IIS:\AppPools\$SiteName"
 Set-ItemProperty $pool -Name managedRuntimeVersion -Value ''                    # No Managed Code
 Set-ItemProperty $pool -Name startMode -Value AlwaysRunning
 Set-ItemProperty $pool -Name processModel.idleTimeout -Value ([TimeSpan]::Zero)
-Set-ItemProperty $pool -Name recycling.disallowOverlappingRotation -Value $true  # never two processes on one SQLite db
+Set-ItemProperty $pool -Name recycling.disallowOverlappingRotation -Value $true  # never two copies polling GPS / LINE at once
 Set-ItemProperty $pool -Name recycling.periodicRestart.time -Value ([TimeSpan]::Zero)
 
 # grant after the pool exists, so the "IIS AppPool\AP4" account resolves

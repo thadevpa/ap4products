@@ -27,73 +27,75 @@ public sealed class RoomsModule : IAppModule
     [
         """
         CREATE TABLE buildings (
-             id INTEGER PRIMARY KEY,
-             name TEXT NOT NULL,
-             address TEXT NOT NULL DEFAULT '',
-             water_rate REAL,                        -- บาท/หน่วย (NULL = ใช้ค่าตั้งต้นของระบบ)
-             elec_rate REAL,
-             sort INTEGER NOT NULL DEFAULT 0,
-             note TEXT NOT NULL DEFAULT ''
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             name NVARCHAR(MAX) NOT NULL,
+             address NVARCHAR(MAX) NOT NULL DEFAULT '',
+             water_rate FLOAT,                        -- บาท/หน่วย (NULL = ใช้ค่าตั้งต้นของระบบ)
+             elec_rate FLOAT,
+             sort FLOAT NOT NULL DEFAULT 0,
+             note NVARCHAR(MAX) NOT NULL DEFAULT ''
            );
            CREATE TABLE rooms (
-             id INTEGER PRIMARY KEY,
-             building_id INTEGER NOT NULL REFERENCES buildings(id),
-             name TEXT NOT NULL,                     -- ชื่อ/เลขห้อง
-             floor TEXT NOT NULL DEFAULT '',
-             rent REAL,                              -- ค่าเช่ารายเดือน
-             daily_rate REAL,                        -- ค่าเช่ารายวัน (ต่อคืน)
-             deposit REAL,                           -- เงินประกัน
-             water_rate REAL, elec_rate REAL,        -- NULL = ใช้ของอาคาร
-             extras TEXT NOT NULL DEFAULT '[]',      -- ค่าใช้จ่ายคงที่อื่น [{label, amount}] เช่น ค่าส่วนกลาง เน็ต
-             customer_id INTEGER,                    -- ผู้เช่าปัจจุบัน (core.customers.id)
-             rent_type TEXT NOT NULL DEFAULT 'รายเดือน', -- รายเดือน | รายวัน
-             move_in TEXT NOT NULL DEFAULT '',       -- YYYY-MM-DD
-             move_out TEXT NOT NULL DEFAULT '',      -- กำหนดออก (รายวัน = วันเช็คเอาท์)
-             active INTEGER NOT NULL DEFAULT 1,
-             sort INTEGER NOT NULL DEFAULT 0,
-             note TEXT NOT NULL DEFAULT ''
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             building_id BIGINT NOT NULL REFERENCES buildings(id),
+             name NVARCHAR(MAX) NOT NULL,                     -- ชื่อ/เลขห้อง
+             floor NVARCHAR(MAX) NOT NULL DEFAULT '',
+             rent FLOAT,                              -- ค่าเช่ารายเดือน
+             daily_rate FLOAT,                        -- ค่าเช่ารายวัน (ต่อคืน)
+             deposit FLOAT,                           -- เงินประกัน
+             water_rate FLOAT, elec_rate FLOAT,        -- NULL = ใช้ของอาคาร
+             extras NVARCHAR(MAX) NOT NULL DEFAULT '[]',      -- ค่าใช้จ่ายคงที่อื่น [{label, amount}] เช่น ค่าส่วนกลาง เน็ต
+             customer_id BIGINT,                    -- ผู้เช่าปัจจุบัน (core.customers.id)
+             rent_type NVARCHAR(MAX) NOT NULL DEFAULT 'รายเดือน', -- รายเดือน | รายวัน
+             move_in NVARCHAR(MAX) NOT NULL DEFAULT '',       -- YYYY-MM-DD
+             move_out NVARCHAR(MAX) NOT NULL DEFAULT '',      -- กำหนดออก (รายวัน = วันเช็คเอาท์)
+             active BIGINT NOT NULL DEFAULT 1,
+             sort FLOAT NOT NULL DEFAULT 0,
+             note NVARCHAR(MAX) NOT NULL DEFAULT ''
            );
            CREATE INDEX rooms_building ON rooms(building_id);
            CREATE TABLE meters (
-             room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-             year INTEGER NOT NULL, month INTEGER NOT NULL,
-             water_prev REAL, water_curr REAL,
-             elec_prev REAL, elec_curr REAL,
-             read_date TEXT NOT NULL DEFAULT '',
+             room_id BIGINT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+             year BIGINT NOT NULL, month BIGINT NOT NULL,
+             water_prev FLOAT, water_curr FLOAT,
+             elec_prev FLOAT, elec_curr FLOAT,
+             read_date NVARCHAR(40) NOT NULL DEFAULT '',
              PRIMARY KEY (room_id, year, month)
            );
            CREATE TABLE bills (
-             id INTEGER PRIMARY KEY,
-             doc_no TEXT NOT NULL UNIQUE,            -- เลขที่ใบแจ้งหนี้
-             receipt_no TEXT UNIQUE,                 -- เลขที่ใบเสร็จ (ออกเมื่อรับเงิน)
-             year INTEGER NOT NULL, month INTEGER NOT NULL,
-             room_id INTEGER, building_id INTEGER,
-             room_label TEXT NOT NULL DEFAULT '',    -- snapshot เช่น "อาคาร A ห้อง 101"
-             customer_id INTEGER,
-             customer_name TEXT NOT NULL DEFAULT '', customer_address TEXT NOT NULL DEFAULT '',
-             customer_tax_id TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '',
-             rent_type TEXT NOT NULL DEFAULT '',
-             issue_date TEXT, due_date TEXT,
-             items TEXT NOT NULL DEFAULT '[]',       -- [{description, qty, unit_price}]
-             total REAL NOT NULL DEFAULT 0,
-             note TEXT NOT NULL DEFAULT '',
-             payment TEXT NOT NULL DEFAULT '{}',     -- {paid, method, bank, ref, date, amount}
-             status TEXT NOT NULL DEFAULT 'issued',  -- issued | void
-             share_token TEXT UNIQUE,
-             line_sent_at TEXT, reminded_at TEXT, remind_count INTEGER NOT NULL DEFAULT 0,
-             created_at TEXT NOT NULL DEFAULT (datetime('now')),
-             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             doc_no NVARCHAR(200) NOT NULL UNIQUE,            -- เลขที่ใบแจ้งหนี้
+             receipt_no NVARCHAR(200),                 -- เลขที่ใบเสร็จ (ออกเมื่อรับเงิน)
+             year BIGINT NOT NULL, month BIGINT NOT NULL,
+             room_id BIGINT, building_id BIGINT,
+             room_label NVARCHAR(MAX) NOT NULL DEFAULT '',    -- snapshot เช่น "อาคาร A ห้อง 101"
+             customer_id BIGINT,
+             customer_name NVARCHAR(MAX) NOT NULL DEFAULT '', customer_address NVARCHAR(MAX) NOT NULL DEFAULT '',
+             customer_tax_id NVARCHAR(MAX) NOT NULL DEFAULT '', customer_phone NVARCHAR(MAX) NOT NULL DEFAULT '',
+             rent_type NVARCHAR(MAX) NOT NULL DEFAULT '',
+             issue_date NVARCHAR(40), due_date NVARCHAR(40),
+             items NVARCHAR(MAX) NOT NULL DEFAULT '[]',       -- [{description, qty, unit_price}]
+             total FLOAT NOT NULL DEFAULT 0,
+             note NVARCHAR(MAX) NOT NULL DEFAULT '',
+             payment NVARCHAR(MAX) NOT NULL DEFAULT '{}',     -- {paid, method, bank, ref, date, amount}
+             status NVARCHAR(20) NOT NULL DEFAULT 'issued',  -- issued | void
+             share_token NVARCHAR(100),
+             line_sent_at NVARCHAR(40), reminded_at NVARCHAR(40), remind_count BIGINT NOT NULL DEFAULT 0,
+             created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120)),
+             updated_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120))
            );
+           CREATE UNIQUE INDEX bills_receipt_no ON bills(receipt_no) WHERE receipt_no IS NOT NULL;
+           CREATE UNIQUE INDEX bills_share ON bills(share_token) WHERE share_token IS NOT NULL;
            CREATE INDEX bills_ym ON bills(year, month);
            CREATE INDEX bills_room ON bills(room_id);
-           CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+           CREATE TABLE settings ([key] NVARCHAR(200) NOT NULL PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
         """,
         // 2: meter photos (file names under <dataDir>/rooms/meter-photos/) + where each reading came from
         """
-        ALTER TABLE meters ADD COLUMN water_photo TEXT NOT NULL DEFAULT '';
-           ALTER TABLE meters ADD COLUMN elec_photo TEXT NOT NULL DEFAULT '';
-           ALTER TABLE meters ADD COLUMN water_src TEXT NOT NULL DEFAULT '';  -- '' typed | ai
-           ALTER TABLE meters ADD COLUMN elec_src TEXT NOT NULL DEFAULT '';
+        ALTER TABLE meters ADD water_photo NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE meters ADD elec_photo NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE meters ADD water_src NVARCHAR(MAX) NOT NULL DEFAULT '';  -- '' typed | ai
+           ALTER TABLE meters ADD elec_src NVARCHAR(MAX) NOT NULL DEFAULT '';
         """,
         // 3: lease contracts
         RoomContracts.Migration,

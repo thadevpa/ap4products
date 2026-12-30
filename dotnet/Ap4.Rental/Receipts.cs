@@ -35,7 +35,7 @@ public static class Receipts
     }
 
     /// <summary>Date printed on a tax invoice: rent is a service, so VAT is due when the money is received.</summary>
-    internal const string TaxDateSql = "COALESCE(NULLIF(json_extract(payment, '$.date'), ''), issue_date)";
+    internal const string TaxDateSql = "COALESCE(NULLIF(JSON_VALUE(payment, '$.date'), ''), issue_date)";
 
     static string VatMode(JsonNode? v) => J.Str(v) is "incl" or "excl" ? J.Str(v) : "";
     static (double vat, double total) WithVat(double sum, string mode) { var (_, v, t) = Vat.Split((decimal)sum, mode); return ((double)v, (double)t); }
@@ -54,7 +54,7 @@ public static class Receipts
         JsonObject GetSettings()
         {
             var o = (JsonObject)JsonNode.Parse(Defaults)!;
-            var r = db.Get("SELECT value FROM settings WHERE key = ?", SettingsKey);
+            var r = db.Get("SELECT value FROM settings WHERE [key] = ?", SettingsKey);
             if (r is not null && Js.Parse(r.Str("value")) is JsonObject saved)
                 foreach (var (k, v) in saved.ToList()) o[k] = v?.DeepClone();
             return o;
@@ -88,7 +88,7 @@ public static class Receipts
             cur["due_days"] = Js.NumNode(Math.Min(Math.Max(J.JsRound(Js.Truthy(dd) ? dd : 0), 0), 90));
             cur["vat_mode"] = VatMode(cur["vat_mode"]);
             if (J.Truthy(cur["vat_mode"])) CheckSeller(cur);
-            db.Run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", SettingsKey, Js.Stringify(cur));
+            db.PutSetting(SettingsKey, Js.Stringify(cur));
             return cur;
         }
 
@@ -148,7 +148,7 @@ public static class Receipts
             var bas = J.Str(st["prefix"]) + J.Str(year) + Js.PadStart(J.Str(month), 2);
             var re = new Regex("^" + Regex.Escape(bas) + "([0-9]+)\\z");
             double max = 0;
-            foreach (var row in db.All("SELECT doc_no FROM receipts WHERE substr(doc_no, 1, ?) = ?", bas.Length, bas))
+            foreach (var row in db.All("SELECT doc_no FROM receipts WHERE LEFT(doc_no, ?) = ?", bas.Length, bas))
             {
                 var m = re.Match(row.Str("doc_no"));
                 if (m.Success) max = Math.Max(max, double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
@@ -278,7 +278,7 @@ public static class Receipts
                 ["status"] = status is "issued" or "void" ? status : prev.Val("status"),
             };
             var keys = row.Keys.ToList();
-            db.Run($"UPDATE receipts SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = datetime('now') WHERE id = ?", [.. keys.Select(k => row[k]), Js.Bind(id)]);
+            db.Run($"UPDATE receipts SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = @utcnow WHERE id = ?", [.. keys.Select(k => row[k]), Js.Bind(id)]);
             return Load(id);
         }
 
@@ -374,8 +374,8 @@ public static class Receipts
                     var url = ShareUrl(rec);
                     await line.Push(rec.Long("customer_id"), new JsonArray(ReceiptLine.Message(rec, GetSettings(), kind, url)),
                         new PushMeta("rental", rec.Str("doc_no"), kind, $"{(kind == "reminder" ? "แจ้งค้างชำระ" : "ส่งเอกสาร")} {rec.Str("doc_no")} {rec.Str("total")}", req.Username));
-                    if (kind == "reminder") db.Run("UPDATE receipts SET reminded_at = datetime('now', 'localtime'), remind_count = remind_count + 1 WHERE id = ?", Js.Bind(id));
-                    else db.Run("UPDATE receipts SET line_sent_at = datetime('now', 'localtime') WHERE id = ?", Js.Bind(id));
+                    if (kind == "reminder") db.Run("UPDATE receipts SET reminded_at = @localnow, remind_count = remind_count + 1 WHERE id = ?", Js.Bind(id));
+                    else db.Run("UPDATE receipts SET line_sent_at = @localnow WHERE id = ?", Js.Bind(id));
                     results.Add(new() { ["id"] = J.Num(id), ["doc_no"] = rec.Val("doc_no"), ["ok"] = true });
                 }
                 catch (Exception e)
@@ -394,7 +394,7 @@ public static class Receipts
             var q = req.Query("ids");
             var ids = q.Split(',').Select(s => J.Number(s)).Where(Js.Truthy).ToList();
             if (ids.Count > 0) return (object?)ids.Select(Load).Where(x => x is not null).ToList();
-            return db.All("SELECT id, doc_no, year, month, customer_name, issue_date, total, status FROM receipts ORDER BY id DESC LIMIT 500");
+            return db.All("SELECT TOP 500 id, doc_no, year, month, customer_name, issue_date, total, status FROM receipts ORDER BY id DESC");
         });
         // full receipt + its share link and the customer's LINE link (for the edit page)
         Row Detail(Row x) => x.Clone()

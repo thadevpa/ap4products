@@ -267,9 +267,7 @@ public sealed class RentalService
                 if (!(day >= 1 && day <= 31) || _db.Get($"SELECT 1 FROM {rt} WHERE id = ?", Js.Bind(rowId)) is null) continue;
                 var v = ParseCell(ch is JsonObject o ? J.Get(o, "value") : null);
                 if (v is not null)
-                    _db.Run($@"INSERT INTO {ct} (row_id, day, amount, mark) VALUES (?, ?, ?, ?)
-                             ON CONFLICT(row_id, day) DO UPDATE SET amount = excluded.amount, mark = excluded.mark",
-                        Js.Bind(rowId), Js.Bind(day), v.Amount is double a ? J.Num(a) : null, v.Mark);
+                    _db.Upsert(ct, [("row_id", Js.Bind(rowId)), ("day", Js.Bind(day))], ("amount", v.Amount is double a ? J.Num(a) : null), ("mark", v.Mark));
                 else _db.Run($"DELETE FROM {ct} WHERE row_id = ? AND day = ?", Js.Bind(rowId), Js.Bind(day));
                 if (!touched.Contains(rowId)) touched.Add(rowId);
                 n++;
@@ -309,8 +307,8 @@ public sealed class RentalService
             if (want != 0) id = rows.FirstOrDefault(r => r.Long("id") == want)?.Long("id") ?? throw new Exception("ไม่พบแถวของรถคันนี้ในเดือนที่เลือก");
             else if (rows.Count > 1) throw new Exception("รถคันนี้มีผู้เช่าหลายคนในเดือนนี้ เลือกผู้เช่าก่อน");
             else id = rows.Count == 1 ? rows[0].Long("id") : AddIncomeRow(y, m, new JsonObject { ["car_id"] = car })!.Long("id");
-            _db.Run(@"INSERT INTO income_cells (row_id, day, amount) VALUES (?, ?, ?)
-                      ON CONFLICT(row_id, day) DO UPDATE SET amount = ROUND(COALESCE(amount, 0) + excluded.amount, 2), mark = NULL", id, d, J.Num(amount));
+            if (_db.Run("UPDATE income_cells SET amount = ROUND(COALESCE(amount, 0) + ?, 2), mark = NULL WHERE row_id = ? AND day = ?", J.Num(amount), id, d).Changes == 0)
+                _db.Run("INSERT INTO income_cells (row_id, day, amount) VALUES (?, ?, ?)", id, d, J.Num(amount));
             return (object)new { row_id = id, year = y, month = m, created = rows.Count == 0 };
         });
     }
@@ -327,8 +325,8 @@ public sealed class RentalService
         {
             var car = EntryCar(b);
             var row = _db.All(@"SELECT r.id, r.note, (SELECT COUNT(*) FROM expense_cells WHERE row_id = r.id) AS used FROM expense_rows r
-                WHERE r.year = ? AND r.month = ? AND r.car_id IS ? AND r.description = ? AND r.source IS NULL
-                AND NOT EXISTS (SELECT 1 FROM expense_cells c WHERE c.row_id = r.id AND c.day = ?) ORDER BY r.sort, r.id", y, m, car, desc, d)
+                WHERE r.year = ? AND r.month = ? AND (r.car_id = ? OR (r.car_id IS NULL AND ? IS NULL)) AND r.description = ? AND r.source IS NULL
+                AND NOT EXISTS (SELECT 1 FROM expense_cells c WHERE c.row_id = r.id AND c.day = ?) ORDER BY r.sort, r.id", y, m, car, car, desc, d)
                 .FirstOrDefault(r => note == "" || r.Str("note") == note || (r.Str("note") == "" && r.Long("used") == 0));
             long id;
             if (row is null) id = AddExpenseRow(y, m, new JsonObject { ["car_id"] = car, ["description"] = desc, ["note"] = note, ["recurring"] = false })!.Long("id");
@@ -407,10 +405,9 @@ public sealed class RentalService
             {
                 var nr = _db.Run("INSERT INTO expense_rows (year, month, car_id, description, recurring, note, sort) VALUES (?,?,?,?,1,?,?)",
                     Js.Bind(year), Js.Bind(month), r.Val("car_id"), r.Val("description"), "", r.Val("sort"));
-                foreach (var c in _db.All("SELECT * FROM expense_cells WHERE row_id = ? AND amount IS NOT NULL", r.Val("id")))
-                    _db.Run(@"INSERT INTO expense_cells (row_id, day, amount) VALUES (?,?,?)
-                        ON CONFLICT(row_id, day) DO UPDATE SET amount = amount + excluded.amount",
-                        nr.LastInsertRowid, Js.Bind(Math.Min(c.Dbl("day"), days)), c.Val("amount"));
+                // days past the end of a shorter month are added up on its last day
+                foreach (var g in _db.All("SELECT * FROM expense_cells WHERE row_id = ? AND amount IS NOT NULL ORDER BY day", r.Val("id")).GroupBy(c => Math.Min(c.Dbl("day"), days)))
+                    _db.Run("INSERT INTO expense_cells (row_id, day, amount) VALUES (?,?,?)", nr.LastInsertRowid, Js.Bind(g.Key), g.Sum(c => c.Dbl("amount")));
             }
             return (object)new { income = inc.Count, expense = exp.Count, from = new { year = Js.Out(py), month = Js.Out(pm) } };
         });
@@ -425,8 +422,8 @@ public sealed class RentalService
         var y = Js.Bind(year); var m = Js.Bind(month);
         return _db.Tx(() =>
         {
-            var src = _db.Get(@"SELECT year, month FROM (SELECT year, month, car_id FROM income_rows UNION ALL SELECT year, month, car_id FROM expense_rows)
-                                WHERE car_id IS NOT NULL AND year * 12 + month < ? ORDER BY year DESC, month DESC LIMIT 1", Js.Bind(year * 12 + month));
+            var src = _db.Get(@"SELECT TOP 1 year, month FROM (SELECT year, month, car_id FROM income_rows UNION ALL SELECT year, month, car_id FROM expense_rows) x
+                                WHERE car_id IS NOT NULL AND year * 12 + month < ? ORDER BY year DESC, month DESC", Js.Bind(year * 12 + month));
             List<Row> inc, exp;
             if (src is null)
             {
@@ -475,10 +472,10 @@ public sealed class RentalService
         var expense = new JsMap<List<double>>();
         var general = new JsMap<List<double>>();
         foreach (var r in _db.All(@"SELECT r.month, r.car_id, SUM(c.amount) AS total FROM income_rows r JOIN income_cells c ON c.row_id = r.id
-                                  WHERE r.year = ? AND c.amount IS NOT NULL GROUP BY r.month, r.car_id", y))
+                                  WHERE r.year = ? AND c.amount IS NOT NULL GROUP BY r.month, r.car_id ORDER BY r.month, r.car_id", y))
             AddAt(income.GetOrAdd(Js.Key(r.Val("car_id") ?? 0L), Empty), r.Long("month") - 1, r.Dbl("total"));
         foreach (var r in _db.All(@"SELECT r.month, r.car_id, r.description, SUM(c.amount) AS total FROM expense_rows r JOIN expense_cells c ON c.row_id = r.id
-                                  WHERE r.year = ? AND c.amount IS NOT NULL GROUP BY r.month, r.car_id, r.description", y))
+                                  WHERE r.year = ? AND c.amount IS NOT NULL GROUP BY r.month, r.car_id, r.description ORDER BY r.month, r.car_id, r.description", y))
         {
             if (J.Truthy(r.Val("car_id"))) AddAt(expense.GetOrAdd(Js.Key(r.Val("car_id")), Empty), r.Long("month") - 1, r.Dbl("total"));
             else AddAt(general.GetOrAdd(J.Truthy(r.Val("description")) ? r.Str("description") : "อื่นๆ", Empty), r.Long("month") - 1, r.Dbl("total"));
@@ -487,7 +484,7 @@ public sealed class RentalService
         var cars = ListCars().Where(c => c.Truthy("active") || usedIds.Contains(c.Dbl("id"))).ToList();
         // per-car expense detail by description, for drill-down
         var detail = _db.All(@"SELECT r.car_id, r.description, r.month, SUM(c.amount) AS total FROM expense_rows r JOIN expense_cells c ON c.row_id = r.id
-                                 WHERE r.year = ? AND r.car_id IS NOT NULL AND c.amount IS NOT NULL GROUP BY r.car_id, r.description, r.month", y);
+                                 WHERE r.year = ? AND r.car_id IS NOT NULL AND c.amount IS NOT NULL GROUP BY r.car_id, r.description, r.month ORDER BY r.car_id, r.description, r.month", y);
         return new
         {
             year = Js.Out(year), cars,

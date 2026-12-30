@@ -85,14 +85,13 @@ public sealed class Line
     /// <summary>Link by staff (without a code). Never replaces a link the customer already has.</summary>
     public bool LinkByStaff(long customerId, string lineUserId, string displayName, string user)
     {
-        var n = _db.Run(@"INSERT INTO customer_line (customer_id, line_user_id, display_name, active, linked_at) VALUES (?, ?, ?, 1, datetime('now'))
-                          ON CONFLICT(customer_id) DO NOTHING", customerId, lineUserId, displayName).Changes;
+        var n = _db.InsertIgnore("customer_line", ("customer_id", customerId), ("line_user_id", lineUserId), ("display_name", displayName), ("linked_at", Db.UtcNow())).Changes;
         if (n > 0) Log(customerId, lineUserId, "", "", "link", $"ผูกบัญชี {displayName} (โดยเจ้าหน้าที่ จากหน้าสลิป)", createdBy: user);
         return n > 0;
     }
 
-    JsonObject Settings() => J.ParseObject(_db.Get("SELECT value FROM settings WHERE key = 'line'")?.Str("value"));
-    void Save(JsonObject v) => _db.Run("INSERT INTO settings (key, value) VALUES ('line', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", v.ToJsonString());
+    JsonObject Settings() => J.ParseObject(_db.Get("SELECT value FROM settings WHERE [key] = 'line'")?.Str("value"));
+    void Save(JsonObject v) => _db.PutSetting("line", v.ToJsonString());
     public bool IsConfigured() { var s = Settings(); return J.Truthy(s["channel_secret"]) && J.Truthy(s["channel_access_token"]); }
 
     async Task<JsonObject> Call(string path, string method = "GET", JsonNode? body = null, string? token = null)
@@ -125,14 +124,14 @@ public sealed class Line
     {
         var uniq = ids.Where(i => i is not null and not 0).Select(i => i!.Value).Distinct().ToList();
         if (uniq.Count == 0) return [];
-        return _db.All($"SELECT * FROM customer_line WHERE active = 1 AND customer_id IN ({Db.Marks(uniq.Count)})", [.. uniq.Cast<object?>()])
+        return Db.Chunk(uniq).SelectMany(part => _db.All($"SELECT * FROM customer_line WHERE active = 1 AND customer_id IN ({Db.Marks(part.Length)})", part))
             .ToDictionary(r => r.Long("customer_id"));
     }
     public Dictionary<long, Row> LinksOf(IEnumerable<long> ids) => LinksOf(ids.Select(i => (long?)i));
 
     /// <summary>When a message of this kind last reached the customer (UTC "yyyy-MM-dd HH:mm:ss"), or null.</summary>
     public string? LastSent(long customerId, string kind) =>
-        _db.Get("SELECT created_at FROM line_messages WHERE customer_id = ? AND kind = ? AND status = 'ok' ORDER BY id DESC LIMIT 1", customerId, kind)?.Str("created_at");
+        _db.Get("SELECT TOP 1 created_at FROM line_messages WHERE customer_id = ? AND kind = ? AND status = 'ok' ORDER BY id DESC", customerId, kind)?.Str("created_at");
 
     /// <summary>https base URL used for links inside messages; null when not set.</summary>
     public string? PublicUrl(string path = "")
@@ -260,9 +259,7 @@ public sealed class Line
             var cust = _db.Get("SELECT name FROM customers WHERE id = ?", code.Long("customer_id"));
             var name = "";
             try { name = J.Str((await Call($"/v2/bot/profile/{Uri.EscapeDataString(userId)}"))["displayName"]); } catch { /* profile is optional */ }
-            _db.Run(@"INSERT INTO customer_line (customer_id, line_user_id, display_name, active, linked_at) VALUES (?, ?, ?, 1, datetime('now'))
-                      ON CONFLICT(customer_id) DO UPDATE SET line_user_id = excluded.line_user_id, display_name = excluded.display_name, active = 1, linked_at = excluded.linked_at",
-                code.Long("customer_id"), userId, name);
+            _db.Upsert("customer_line", [("customer_id", code.Long("customer_id"))], ("line_user_id", userId), ("display_name", name), ("active", 1), ("linked_at", Db.UtcNow()));
             _db.Run("DELETE FROM line_link_codes WHERE code = ?", code.Str("code"));
             Log(code.Long("customer_id"), userId, "", "", "link", $"ผูกบัญชี {name}");
             await Reply(replyToken, $"ผูกบัญชีกับคุณ{cust?.Str("name")} เรียบร้อยแล้วค่ะ ต่อไปจะได้รับใบแจ้งหนี้และใบเสร็จทางแชทนี้");
@@ -409,7 +406,7 @@ public sealed class Line
         {
             var lim = J.NumOr0(req.Query("limit"));
             return _db.All(@"SELECT m.*, c.name AS customer_name FROM line_messages m LEFT JOIN customers c ON c.id = m.customer_id
-                             ORDER BY m.id DESC LIMIT ?", (long)Math.Min(lim > 0 ? lim : 200, 1000));
+                             ORDER BY m.id DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY", (long)Math.Min(lim > 0 ? lim : 200, 1000));
         });
     }
 }

@@ -1,6 +1,7 @@
 // Transfer slips sent to the LINE bot (or uploaded by staff): save the picture, read it with AI, and add the amount to the
 // car's income row on the transfer date. It is recorded without staff only when nothing is in doubt (see Doubts);
-// everything else waits on the slips page. A slip is only a picture: this never proves the money reached the account.
+// everything else waits on the slips page. When the same amount is already in the month sheet, the slip is matched to that cell
+// instead (Match) and the sheet stays as it is. A slip is only a picture: this never proves the money reached the account.
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -12,8 +13,16 @@ namespace Ap4.Rental;
 public static class Slips
 {
     const string SettingsKey = "slip_settings";
+    const int MatchDays = 3;   // matched without staff only this close to the transfer date
+    const int SearchDays = 31; // offered to staff
     const int OldDays = 3; // an older slip may be one that staff already typed in, or a reused picture
-    static readonly string[] Open = ["review", "error", "not_slip", "duplicate"]; // staff can still record these
+    static readonly string[] Open = ["review", "error", "not_slip", "duplicate"]; // staff can still record or match these
+    static readonly string[] Done = ["recorded", "matched"];
+
+    /// <summary>An amount in the month sheet that no slip belongs to yet. Named: the renter looks like the sender.</summary>
+    sealed record Item(string Kind, long RowId, int Day, DateOnly Date, double Amount, string Car, string Label, long? CustomerId, bool Named, int Diff);
+
+    static string FirstName(string s) => Regex.Replace(s.Trim(), @"^(นางสาว|น\.ส\.|นาย|นาง|mr\.?|mrs\.?|miss|ms\.?)\s*", "", RegexOptions.IgnoreCase).Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToLowerInvariant() ?? "";
 
     static DateOnly? Date(string s) => DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
     static string NormRef(string s) => Regex.Replace(s, "[^A-Za-z0-9]", "").ToUpperInvariant();
@@ -47,7 +56,7 @@ public static class Slips
         // the server stopped while reading these
         db.Run("UPDATE slips SET status = 'error', reason = 'ระบบหยุดทำงานระหว่างอ่าน กด อ่านใหม่' WHERE status = 'reading'");
 
-        JsonObject Setting(string key) => J.ParseObject(db.Get("SELECT value FROM settings WHERE key = ?", key)?.Str("value"));
+        JsonObject Setting(string key) => J.ParseObject(db.Get("SELECT value FROM settings WHERE [key] = ?", key)?.Str("value"));
         (bool auto, bool reply, List<string> accounts) Settings()
         {
             var s = Setting(SettingsKey);
@@ -55,7 +64,7 @@ public static class Slips
                 : new[] { J.Trim(J.Get(Setting("receipt_settings"), "pay_account_no")) }.Where(x => x != "").ToList();
             return (!J.Has(s, "auto") || J.Truthy(s["auto"]), J.Truthy(J.Get(s, "reply")), acc);
         }
-        object SettingsJson() { var (auto, reply, accounts) = Settings(); return new { auto, reply, accounts, ai = ai.IsConfigured(), line = line.IsConfigured() }; }
+        object SettingsJson() { var (auto, reply, accounts) = Settings(); return new { auto, reply, accounts, ai = ai.IsConfigured(), line = line.IsConfigured(), from_line = ctx.FeatureOn("slips") }; }
 
         Row Load(long id) => db.Get("SELECT * FROM slips WHERE id = ?", id) ?? throw new Exception("ไม่พบสลิป");
         void SetStatus(long id, string status, string reason) => db.Run("UPDATE slips SET status = ?, reason = ? WHERE id = ?", status, reason, id);
@@ -63,9 +72,9 @@ public static class Slips
         // another slip for the same transfer: same reference, or (reference misread) same amount, date and time
         Row? Twin(Row s)
         {
-            if (s.Str("ref").Length >= 6 && db.Get("SELECT * FROM slips WHERE id <> ? AND ref = ? AND status IN ('recorded','review','rejected') ORDER BY status = 'recorded' DESC, id LIMIT 1", s.Val("id"), s.Str("ref")) is { } r) return r;
+            if (s.Str("ref").Length >= 6 && db.Get("SELECT TOP 1 * FROM slips WHERE id <> ? AND ref = ? AND status IN ('recorded','matched','review','rejected') ORDER BY CASE WHEN status IN ('recorded','matched') THEN 0 ELSE 1 END, id", s.Val("id"), s.Str("ref")) is { } r) return r;
             if (s.Str("pay_time") == "" || s.Str("pay_date") == "" || s.Val("amount") is null) return null;
-            return db.Get("SELECT * FROM slips WHERE id <> ? AND amount = ? AND pay_date = ? AND pay_time = ? AND status IN ('recorded','review','rejected') ORDER BY status = 'recorded' DESC, id LIMIT 1",
+            return db.Get("SELECT TOP 1 * FROM slips WHERE id <> ? AND amount = ? AND pay_date = ? AND pay_time = ? AND status IN ('recorded','matched','review','rejected') ORDER BY CASE WHEN status IN ('recorded','matched') THEN 0 ELSE 1 END, id",
                 s.Val("id"), s.Val("amount"), s.Str("pay_date"), s.Str("pay_time"));
         }
 
@@ -75,11 +84,86 @@ public static class Slips
             var id = s.Long("id");
             var cell = db.Get("SELECT amount, mark FROM income_cells WHERE row_id = ? AND day = ?", row.Val("id"), day);
             var total = J.Round2((cell?.DblN("amount") ?? 0) + amount);
-            db.Run(@"INSERT INTO income_cells (row_id, day, amount, mark) VALUES (?, ?, ?, NULL)
-                     ON CONFLICT(row_id, day) DO UPDATE SET amount = excluded.amount, mark = NULL", row.Val("id"), day, J.Num(total));
-            db.Run(@"UPDATE slips SET status = 'recorded', reason = '', row_id = ?, day = ?, recorded_amount = ?, prev_mark = ?, recorded_by = ?,
-                     recorded_at = datetime('now', 'localtime') WHERE id = ?", row.Val("id"), day, J.Num(amount), cell?.Val("mark"), user, id);
+            db.Upsert("income_cells", [("row_id", row.Val("id")), ("day", day)], ("amount", J.Num(total)), ("mark", null));
+            db.Run(@"UPDATE slips SET status = 'recorded', reason = '', kind = 'income', row_id = ?, day = ?, recorded_amount = ?, prev_mark = ?, recorded_by = ?,
+                     recorded_at = @localnow WHERE id = ?", row.Val("id"), day, J.Num(amount), cell?.Val("mark"), user, id);
         }
+
+        // amounts in the month sheet equal to the slip's, up to `days` days from the transfer; the likeliest first
+        List<Item> Candidates(Row s, DateOnly date, double amount, int days)
+        {
+            DateOnly from = date.AddDays(-days), to = date.AddDays(days);
+            var linked = line.CustomersOf(s.Str("line_user_id")).Select(c => c.Long("id")).ToHashSet();
+            var sender = FirstName(s.Str("sender_name"));
+            var found = new List<Item>();
+            foreach (var kind in new[] { "income", "expense" })
+            {
+                var who = kind == "income" ? "r.customer_id, r.renter_name AS label" : "r.description AS label";
+                var rows = db.All($@"SELECT r.id, r.year, r.month, x.day, x.amount, c.name AS car_name, {who} FROM {kind}_cells x JOIN {kind}_rows r ON r.id = x.row_id LEFT JOIN cars c ON c.id = r.car_id
+                    WHERE ABS(x.amount - ?) < 0.005 AND r.year * 12 + r.month BETWEEN ? AND ?
+                    AND NOT EXISTS (SELECT 1 FROM slips m WHERE m.id <> ? AND m.match_kind = ? AND m.match_row = r.id AND m.match_day = x.day){(kind == "income"
+                        ? " AND NOT EXISTS (SELECT 1 FROM slips m WHERE m.status = 'recorded' AND m.row_id = r.id AND m.day = x.day)" : "")}",
+                    J.Num(amount), from.Year * 12 + from.Month, to.Year * 12 + to.Month, s.Val("id"), kind);
+                var names = customers.GetMany(rows.Where(r => r.LongN("customer_id") is not null).Select(r => r.Long("customer_id")).Distinct());
+                foreach (var r in rows)
+                {
+                    int y = (int)r.Long("year"), m = (int)r.Long("month"), d = (int)r.Long("day");
+                    if (d > DateTime.DaysInMonth(y, m)) continue;
+                    var on = new DateOnly(y, m, d);
+                    if (on < from || on > to) continue;
+                    var cust = r.LongN("customer_id");
+                    var label = cust is long cid && names.TryGetValue(cid, out var c) ? c.Str("name") : r.Str("label");
+                    var named = kind == "income" && (linked.Count > 0 ? cust is long id && linked.Contains(id) : sender.Length >= 2 && FirstName(label) == sender);
+                    found.Add(new(kind, r.Long("id"), d, on, r.Dbl("amount"), r.Str("car_name"), label, cust, named, on.DayNumber - date.DayNumber));
+                }
+            }
+            return [.. found.OrderByDescending(x => x.Named).ThenBy(x => Math.Abs(x.Diff)).ThenBy(x => x.Kind == "income" ? 0 : 1).ThenBy(x => x.RowId)];
+        }
+        object ItemJson(Item x) => new { kind = x.Kind, row_id = x.RowId, day = x.Day, date = x.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), amount = J.Num(x.Amount), car_name = x.Car, label = x.Label, named = x.Named, diff = x.Diff };
+
+        // Money in or out: what staff chose, else a renter's slip from LINE and money into our account are income, money out of it an expense. "" = not known
+        string KindOf(Row s)
+        {
+            if (s.Str("kind_by") != "") return s.Str("kind");
+            if (s.Str("line_user_id") != "") return "income";
+            var accounts = Settings().accounts;
+            bool Ours(string col) => accounts.Any(a => AccountMatches(s.Str(col), a));
+            bool from = Ours("sender_account"), to = Ours("receiver_account");
+            if (from || to) return from && to ? "" : to ? "income" : "expense";
+            return accounts.Count > 0 && s.Str("receiver_account").Count(char.IsDigit) >= 3 ? "expense" : "";
+        }
+        // Works the kind out again for a slip that is not used yet
+        Row Sort(Row s)
+        {
+            var kind = KindOf(s);
+            if (kind != s.Str("kind")) db.Run("UPDATE slips SET kind = ? WHERE id = ?", kind, s.Val("id"));
+            return s.With("kind", kind);
+        }
+
+        // The one item this slip belongs to, or why staff must choose.
+        (Item? item, string why) FindMatch(Row s)
+        {
+            var fromLine = s.Str("line_user_id") != "";
+            if (s.DblN("amount") is not { } amount || amount <= 0) return (null, "อ่านยอดเงินไม่ได้");
+            if (Date(s.Str("pay_date")) is not { } date) return (null, "อ่านวันที่โอนไม่ได้");
+            var kind = KindOf(s);
+            // a customer's slip pays rent. A slip from LINE is matched on the same day only: another day's rent of the same size is another payment
+            var equal = Candidates(s, date, amount, fromLine ? 0 : MatchDays);
+            var all = equal.Where(x => kind == "" || x.Kind == kind).ToList();
+            var linked = line.CustomersOf(s.Str("line_user_id")).Count > 0;
+            var list = linked || all.Any(x => x.Named) ? all.Where(x => x.Named).ToList() : all;
+            if (all.Count == 0 && equal.Count > 0) return (null, kind == "income" ? "ยอดตรงกับรายจ่าย แต่สลิปนี้เป็นรายรับ ถ้าประเภทไม่ถูกให้เปลี่ยนก่อน" : "ยอดตรงกับรายรับ แต่สลิปนี้เป็นรายจ่าย ถ้าประเภทไม่ถูกให้เปลี่ยนก่อน");
+            // unknown although our accounts are set: do not guess that money came in
+            if (kind == "" && Settings().accounts.Count > 0 && all.Count > 0) return (null, "พบรายการที่ยอดตรงกัน แต่ไม่แน่ใจว่าเป็นรายรับหรือรายจ่าย ต้องเลือกเอง");
+            if (list.Count == 0) return (null, $"ไม่พบ{(kind == "" ? "รายการ" : kind == "income" ? "รายรับ" : "รายจ่าย")}ยอด {Line.Baht(amount)} บาทที่ยังไม่มีสลิป ในช่วง {MatchDays} วันจากวันที่โอน");
+            var same = list.Where(x => x.Diff == 0).ToList();
+            var hit = same.Count == 1 ? same[0] : same.Count == 0 && list.Count == 1 ? list[0] : null;
+            if (hit is null) return (null, $"พบ {list.Count} รายการที่ยอดตรงกัน ต้องเลือก");
+            return s.Str("confidence") == "low" ? (null, "พบรายการที่ยอดตรงกัน แต่รูปไม่ชัด กรุณายืนยัน") : (hit, "");
+        }
+        // Call inside Tx.
+        void Match(long id, string kind, long rowId, int day, string user) =>
+            db.Run("UPDATE slips SET status = 'matched', reason = '', kind = ?, match_kind = ?, match_row = ?, match_day = ?, matched_by = ?, matched_at = @localnow WHERE id = ?", kind, kind, rowId, day, user, id);
 
         // The row to record in, or the reasons why staff must decide.
         (Row? row, List<string> why) Doubts(Row s)
@@ -139,19 +223,27 @@ public static class Slips
                 string T(string k) { var v = J.Trim(J.Get(o, k)); return v.Length > 200 ? v[..200] : v; }
                 var date = Date(T("date")) is not null ? T("date") : "";
                 var time = Regex.IsMatch(T("time"), @"^\d{1,2}:\d{2}") ? T("time")[..T("time").IndexOf(':')].PadLeft(2, '0') + T("time").Substring(T("time").IndexOf(':'), 3) : "";
-                db.Run(@"UPDATE slips SET amount = ?, pay_date = ?, pay_time = ?, ref = ?, sender_name = ?, sender_bank = ?, receiver_name = ?, receiver_bank = ?,
+                db.Run(@"UPDATE slips SET amount = ?, pay_date = ?, pay_time = ?, ref = ?, sender_name = ?, sender_bank = ?, sender_account = ?, receiver_name = ?, receiver_bank = ?,
                          receiver_account = ?, confidence = ?, ai_note = ? WHERE id = ?",
-                    J.ToPlain(J.Get(o, "amount")) is double a ? J.Num(J.Round2(a)) : null, date, time, NormRef(T("ref")), T("sender_name"), T("sender_bank"),
+                    J.ToPlain(J.Get(o, "amount")) is double a ? J.Num(J.Round2(a)) : null, date, time, NormRef(T("ref")), T("sender_name"), T("sender_bank"), T("sender_account"),
                     T("receiver_name"), T("receiver_bank"), T("receiver_account"), T("confidence"), T("note"), id);
                 if (!J.Truthy(J.Get(o, "is_slip"))) { SetStatus(id, "not_slip", ""); return; }
                 db.Tx(() =>
                 {
-                    s = Load(id);
+                    s = Sort(Load(id));
                     if (Twin(s) is { } twin)
                     {
                         var same = twin.Str("ref") == s.Str("ref") && s.Str("ref") != "" && twin.Str("status") != "rejected";
                         SetStatus(id, same ? "duplicate" : "review", same ? $"สลิปเดียวกับ #{twin.Long("id")}" : $"อาจซ้ำกับสลิป #{twin.Long("id")}");
                         return;
+                    }
+                    // uploaded: always look for the amount in the sheet. From LINE: unless recording without staff is switched off
+                    var uploaded = s.Str("line_user_id") == "" && s.Val("message_id") is null;
+                    if (uploaded || Settings().auto)
+                    {
+                        var (item, no) = FindMatch(s);
+                        if (item is not null) { Match(id, item.Kind, item.RowId, item.Day, "อัตโนมัติ"); return; }
+                        if (uploaded) { SetStatus(id, "review", no); return; }
                     }
                     var (row, why) = Doubts(s);
                     if (row is not null && why.Count == 0) Record(s, row, Date(s.Str("pay_date"))!.Value.Day, s.Dbl("amount"), "อัตโนมัติ");
@@ -169,7 +261,7 @@ public static class Slips
         {
             if (!ctx.IsEnabled() || !ctx.FeatureOn("slips") || img.MessageId == "") return null;
             // LINE may deliver the same event twice: the message id is unique
-            var ins = db.Run("INSERT OR IGNORE INTO slips (message_id, line_user_id, line_name, in_group) VALUES (?, ?, ?, ?)", img.MessageId, img.UserId, img.DisplayName, img.InGroup);
+            var ins = db.InsertIgnore("slips", ("message_id", img.MessageId), ("line_user_id", img.UserId), ("line_name", img.DisplayName), ("in_group", img.InGroup), ("kind", "income"), ("created_at", Db.LocalNow()));
             if (ins.Changes == 0) return null;
             var id = ins.LastInsertRowid;
             await Process(id);
@@ -178,6 +270,7 @@ public static class Slips
             return s.Str("status") switch
             {
                 "recorded" => $"ได้รับสลิปยอด {Line.Baht(s.Dbl("recorded_amount"))} บาทแล้ว ขอบคุณค่ะ",
+                "matched" => $"ได้รับสลิปยอด {Line.Baht(s.Dbl("amount"))} บาทแล้ว ขอบคุณค่ะ",
                 "review" => "ได้รับสลิปแล้ว เจ้าหน้าที่จะตรวจสอบและบันทึกให้ค่ะ",
                 "duplicate" => "สลิปนี้เคยส่งมาแล้วค่ะ",
                 _ => null, // not a slip, or it could not be read: staff see it on the slips page
@@ -194,24 +287,105 @@ public static class Slips
             if (s.Val("row_id") is not null && db.Get(@"SELECT r.year, r.month, r.customer_id, r.renter_name, c.name AS car_name FROM income_rows r
                 LEFT JOIN cars c ON c.id = r.car_id WHERE r.id = ?", s.Val("row_id")) is { } r)
                 o["recorded_in"] = r.With("customer_name", r.LongN("customer_id") is long cid ? customers.Get(cid)?.Str("name") ?? r.Str("renter_name") : r.Str("renter_name"));
+            if (s.Str("status") == "matched")
+            {
+                var k = s.Str("match_kind") == "expense" ? "expense" : "income";
+                var it = db.Get($@"SELECT r.year, r.month, {(k == "income" ? "r.customer_id, r.renter_name" : "r.description")} AS label, c.name AS car_name, x.amount FROM {k}_rows r
+                    LEFT JOIN cars c ON c.id = r.car_id LEFT JOIN {k}_cells x ON x.row_id = r.id AND x.day = ? WHERE r.id = ?", s.Val("match_day"), s.Val("match_row"));
+                if (it?.LongN("customer_id") is long cu && customers.Get(cu) is { } who) it["label"] = who.Val("name");
+                it?.Remove("customer_id");
+                // the sheet can be edited afterwards
+                o["matched_in"] = it?.With("same", it.DblN("amount") is double now && s.DblN("amount") is double paid && Math.Abs(now - paid) < 0.005);
+            }
             if (Open.Contains(s.Str("status")) && Twin(s) is { } t) o["twin"] = new { id = t.Val("id"), status = t.Val("status") };
             return o;
         }
 
-        var rt = ctx.Router.Sub("", _ => Task.FromResult<IResult?>(ctx.FeatureOn("slips") ? null
-            : ApiRouter.Json(new { error = "ฟีเจอร์อ่านสลิปปิดอยู่ (เปิดได้ที่ ตั้งค่าระบบ › โมดูล)" }, 404)));
+        var rt = ctx.Router; // the feature switch covers pictures from LINE only
         rt.Get("/slips", req =>
         {
             var st = req.Query("status");
-            var where = st == "" ? "" : st == "open" ? "WHERE status IN ('review','error','reading')" : "WHERE status = ?";
+            var where = st == "" ? "WHERE 1 = 1" : st == "open" ? "WHERE status IN ('review','error','reading')" : "WHERE status = ?";
             object?[] args = st is "" or "open" ? [] : [st];
+            var kind = req.Query("kind") switch { "income" => "income", "expense" => "expense", "none" => "", _ => null };
             return new
             {
-                slips = db.All($"SELECT * FROM slips {where} ORDER BY id DESC LIMIT 200", args).Select(View).ToList(),
+                slips = db.All($"SELECT TOP 200 * FROM slips {where}{(kind is null ? "" : " AND kind = ?")} ORDER BY id DESC", kind is null ? args : [.. args, kind]).Select(View).ToList(),
                 counts = db.All("SELECT status, COUNT(*) AS n FROM slips GROUP BY status").ToDictionary(r => r.Str("status"), r => r.Long("n")),
+                // of the chosen status
+                kinds = db.All($"SELECT kind, COUNT(*) AS n FROM slips {where} GROUP BY kind", args).ToDictionary(r => r.Str("kind") is { Length: > 0 } k ? k : "none", r => r.Long("n")),
                 settings = SettingsJson(),
             };
         });
+        // slips behind the amounts of a month, for the links in the month sheet
+        rt.Get("/slips/month/{y}/{m}", req => db.All(@"SELECT s.id, 'income' AS kind, s.row_id, s.day FROM slips s JOIN income_rows r ON r.id = s.row_id WHERE s.status = 'recorded' AND r.year = ? AND r.month = ?
+            UNION ALL SELECT s.id, s.match_kind, s.match_row, s.match_day FROM slips s JOIN income_rows r ON r.id = s.match_row WHERE s.match_kind = 'income' AND r.year = ? AND r.month = ?
+            UNION ALL SELECT s.id, s.match_kind, s.match_row, s.match_day FROM slips s JOIN expense_rows r ON r.id = s.match_row WHERE s.match_kind = 'expense' AND r.year = ? AND r.month = ? ORDER BY id",
+            req.ParamLong("y"), req.ParamLong("m"), req.ParamLong("y"), req.ParamLong("m"), req.ParamLong("y"), req.ParamLong("m")));
+        // ?date=&amount= as typed by staff
+        rt.Get("/slips/{id}/candidates", req =>
+        {
+            var amount = J.NumNoComma(req.Query("amount"));
+            if (Date(req.Query("date")) is not { } date || !J.IsNum(amount) || amount <= 0) return Array.Empty<object>();
+            var s = Load(req.ParamLong("id"));
+            return Candidates(s, date, J.Round2(amount), SearchDays).Where(x => s.Str("kind") == "" || x.Kind == s.Str("kind")).Take(30).Select(ItemJson).ToList();
+        });
+        // { kind }: income, expense, or "" to work it out from the accounts again
+        rt.Post("/slips/{id}/kind", req =>
+        {
+            var kind = J.Str(J.Get(req.Body, "kind"));
+            if (kind is not ("" or "income" or "expense")) throw new Exception("ประเภทสลิปไม่ถูกต้อง");
+            return db.Tx(() =>
+            {
+                var s = Load(req.ParamLong("id"));
+                if (!Open.Contains(s.Str("status"))) throw new Exception(Done.Contains(s.Str("status")) ? "สลิปนี้ใช้ไปแล้ว ต้องยกเลิกการจับคู่หรือการบันทึกก่อน" : "เปลี่ยนประเภทไม่ได้ในสถานะนี้");
+                db.Run("UPDATE slips SET kind = ?, kind_by = ? WHERE id = ?", kind, kind == "" ? "" : req.Username, s.Val("id"));
+                s = Sort(Load(s.Long("id")));
+                if (s.Str("status") == "review" && Twin(s) is null) SetStatus(s.Long("id"), "review", FindMatch(s).why); // the former reason may be about the other kind
+                return View(Load(s.Long("id")));
+            });
+        });
+        // { kind, row_id, day, date, amount, force? }
+        rt.Post("/slips/{id}/match", req =>
+        {
+            var id = req.ParamLong("id");
+            var b = req.Body;
+            return db.Tx(() =>
+            {
+                var s = Load(id);
+                if (!Open.Contains(s.Str("status"))) throw new Exception("สลิปนี้จับคู่ไม่ได้ในสถานะนี้");
+                var amount = J.NumNoComma(J.Get(b, "amount"));
+                if (!J.IsNum(amount) || amount <= 0) throw new Exception("ยอดเงินไม่ถูกต้อง");
+                var date = Date(J.Str(J.Get(b, "date"))) ?? throw new Exception("วันที่โอนไม่ถูกต้อง");
+                if (Twin(s) is { } t && Done.Contains(t.Str("status")) && !J.Truthy(J.Get(b, "force"))) throw new Exception($"น่าจะเป็นสลิปเดียวกับ #{t.Long("id")} ที่ใช้ไปแล้ว");
+                var item = Candidates(s, date, J.Round2(amount), SearchDays).FirstOrDefault(x => x.Kind == J.Str(J.Get(b, "kind")) && x.RowId == J.NumOr0(J.Get(b, "row_id")) && x.Day == J.NumOr0(J.Get(b, "day")))
+                    ?? throw new Exception("รายการนี้เปลี่ยนไปแล้ว หรือมีสลิปใบอื่นแล้ว กรุณาเลือกใหม่");
+                db.Run("UPDATE slips SET amount = ?, pay_date = ? WHERE id = ?", J.Num(J.Round2(amount)), J.Str(J.Get(b, "date")), id);
+                Match(id, item.Kind, item.RowId, item.Day, req.Username);
+                return View(Load(id));
+            });
+        });
+        rt.Post("/slips/{id}/unmatch", req =>
+        {
+            var id = req.ParamLong("id");
+            if (db.Run(@"UPDATE slips SET status = 'review', reason = ?, match_kind = NULL, match_row = NULL, match_day = NULL, matched_by = '', matched_at = NULL WHERE id = ? AND status = 'matched'",
+                $"ยกเลิกการจับคู่โดย {req.Username}", id).Changes == 0) throw new Exception("สลิปนี้ยังไม่ได้จับคู่");
+            return View(Sort(Load(id)));
+        });
+        // again for every waiting slip, after amounts were typed into the sheet
+        rt.Post("/slips/match-all", _ => db.Tx(() =>
+        {
+            var n = 0;
+            foreach (var row in db.All("SELECT * FROM slips WHERE status = 'review' ORDER BY pay_date, id"))
+            {
+                var s = Sort(row); // the accounts may have been set since
+                if (Twin(s) is not null) continue;
+                var (item, why) = FindMatch(s);
+                if (item is not null) { Match(s.Long("id"), item.Kind, item.RowId, item.Day, "อัตโนมัติ"); n++; }
+                else if (s.Str("line_user_id") == "" && s.Val("message_id") is null) SetStatus(s.Long("id"), "review", why);
+            }
+            return new { matched = n };
+        }));
         rt.Get("/slips/{id}/image", req =>
         {
             var s = Load(req.ParamLong("id"));
@@ -233,7 +407,7 @@ public static class Slips
                 acc.Add(v);
             }
             var o = new JsonObject { ["auto"] = J.Truthy(J.Get(req.Body, "auto")), ["reply"] = J.Truthy(J.Get(req.Body, "reply")), ["accounts"] = acc };
-            db.Run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", SettingsKey, Js.Stringify(o));
+            db.PutSetting(SettingsKey, Js.Stringify(o));
             return SettingsJson();
         });
         rt.Post("/slips/upload", async Task<object?> (Req req) =>
@@ -242,7 +416,9 @@ public static class Slips
             if (!m.Success) throw new Exception("ไฟล์รูปไม่ถูกต้อง");
             var bytes = Convert.FromBase64String(m.Groups[1].Value);
             if (MimeOf(bytes) is null) throw new Exception("ไฟล์รูปไม่ถูกต้อง (ใช้ JPG, PNG หรือ WebP)");
-            var id = db.Run("INSERT INTO slips (line_name) VALUES (?)", $"อัปโหลดโดย {req.Username}").LastInsertRowid;
+            var kind = J.Str(J.Get(req.Body, "kind"));
+            if (kind is not ("" or "income" or "expense")) throw new Exception("ประเภทสลิปไม่ถูกต้อง");
+            var id = db.Run("INSERT INTO slips (line_name, kind, kind_by, created_at) VALUES (?, ?, ?, @localnow)", $"อัปโหลดโดย {req.Username}", kind, kind == "" ? "" : req.Username).LastInsertRowid;
             SaveImage(id, bytes);
             await Process(id);
             return View(Load(id));
@@ -263,13 +439,14 @@ public static class Slips
             return db.Tx(() =>
             {
                 var s = Load(id);
-                if (!Open.Contains(s.Str("status"))) throw new Exception(s.Str("status") == "recorded" ? "สลิปนี้บันทึกไปแล้ว" : "สลิปนี้บันทึกไม่ได้ในสถานะนี้");
+                if (!Open.Contains(s.Str("status"))) throw new Exception(Done.Contains(s.Str("status")) ? "สลิปนี้ใช้ไปแล้ว" : "สลิปนี้บันทึกไม่ได้ในสถานะนี้");
+                if (s.Str("kind") == "expense") throw new Exception("สลิปนี้เป็นรายจ่าย ถ้าเป็นรายรับให้เปลี่ยนประเภทก่อน");
                 var amount = J.NumNoComma(J.Get(b, "amount"));
                 if (!J.IsNum(amount) || amount <= 0 || amount > 10_000_000) throw new Exception("ยอดเงินไม่ถูกต้อง");
                 var date = Date(J.Str(J.Get(b, "date"))) ?? throw new Exception("วันที่โอนไม่ถูกต้อง");
                 var row = db.Get("SELECT * FROM income_rows WHERE id = ?", Js.Bind(J.NumOr0(J.Get(b, "row_id")))) ?? throw new Exception("เลือกรถ/ผู้เช่าก่อน");
                 if (row.Long("year") != date.Year || row.Long("month") != date.Month) throw new Exception("แถวที่เลือกไม่ใช่เดือนเดียวกับวันที่โอน");
-                if (Twin(s) is { } t && t.Str("status") == "recorded" && !J.Truthy(J.Get(b, "force"))) throw new Exception($"น่าจะเป็นสลิปเดียวกับ #{t.Long("id")} ที่บันทึกไปแล้ว");
+                if (Twin(s) is { } t && Done.Contains(t.Str("status")) && !J.Truthy(J.Get(b, "force"))) throw new Exception($"น่าจะเป็นสลิปเดียวกับ #{t.Long("id")} ที่ใช้ไปแล้ว");
                 db.Run("UPDATE slips SET pay_date = ? WHERE id = ?", J.Str(J.Get(b, "date")), id);
                 Record(s, row, date.Day, J.Round2(amount), req.Username);
                 // staff said this LINE account is the renter's: the next slip can be recorded automatically
@@ -296,7 +473,7 @@ public static class Slips
                 }
                 db.Run("UPDATE slips SET status = 'review', reason = ?, row_id = NULL, day = NULL, recorded_amount = NULL, prev_mark = NULL, recorded_by = '', recorded_at = NULL WHERE id = ?",
                     $"ยกเลิกการบันทึกโดย {req.Username}", id);
-                return View(Load(id));
+                return View(Sort(Load(id)));
             });
         });
         rt.Post("/slips/{id}/reject", req =>

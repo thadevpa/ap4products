@@ -1,8 +1,8 @@
 // GPS of the rental cars: copies the positions and the driving history of the customer's own account on the tracker
-// provider's web site (axis888.com) into our own database data/gps.db, and serves the map and history pages.
+// provider's web site (axis888.com) into our own database (schema gps), and serves the map and history pages.
 //   - read only: nothing is ever sent to the cars, only the login, the device list and the history are requested
 //   - the site has no documented API; these are the calls its own pages make, so a change of the site can stop this
-//   - the login is typed by an admin on the GPS page and kept in rental.db (settings 'gps'); it is never sent to a browser
+//   - the login is typed by an admin on the GPS page and kept in the rental settings ('gps'); it is never sent to a browser
 //   - times are the local (Thai) time of the site, stored as seconds since 1970 of that clock
 using System.Globalization;
 using System.Net;
@@ -177,33 +177,33 @@ public sealed class Gps
     static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(Every.TotalSeconds < 10 ? 5 : 1000); // between requests: go easy on the site
     static readonly long NewAfter = Every.TotalSeconds < 10 ? 1 : 5 * 60; // copy new history once there is this much of it
 
-    static readonly string[] Migrations =
+    internal static readonly string[] Migrations =
     [
         """
         CREATE TABLE devices (
-             id INTEGER PRIMARY KEY,                  -- device id of the provider
-             name TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-             car_id INTEGER,                          -- rental.db cars.id
-             car_manual INTEGER NOT NULL DEFAULT 0,   -- 1 = chosen by staff (also "none")
-             lat REAL, lng REAL, speed REAL, course REAL, odo REAL, ign INTEGER, volt REAL,
-             t INTEGER,                               -- time of the position
-             stop_min INTEGER,                        -- minutes standing, by the provider
-             listed INTEGER NOT NULL DEFAULT 1,       -- 0 = no longer in the account
-             synced INTEGER,                          -- history copied up to here
-             rechecked TEXT NOT NULL DEFAULT '',      -- date of the last re-read of the latest days
-             back_at INTEGER, back_to INTEGER         -- older history still to copy: from back_at up to back_to
+             id BIGINT NOT NULL PRIMARY KEY,          -- device id of the provider
+             name NVARCHAR(MAX) NOT NULL DEFAULT '', model NVARCHAR(MAX) NOT NULL DEFAULT '',
+             car_id BIGINT,                          -- rental cars.id
+             car_manual BIGINT NOT NULL DEFAULT 0,   -- 1 = chosen by staff (also "none")
+             lat FLOAT, lng FLOAT, speed FLOAT, course FLOAT, odo FLOAT, ign BIGINT, volt FLOAT,
+             t BIGINT,                               -- time of the position
+             stop_min BIGINT,                        -- minutes standing, by the provider
+             listed BIGINT NOT NULL DEFAULT 1,       -- 0 = no longer in the account
+             synced BIGINT,                          -- history copied up to here
+             rechecked NVARCHAR(MAX) NOT NULL DEFAULT '',      -- date of the last re-read of the latest days
+             back_at BIGINT, back_to BIGINT         -- older history still to copy: from back_at up to back_to
            );
            CREATE TABLE points (
-             device_id INTEGER NOT NULL, t INTEGER NOT NULL,
-             lat REAL NOT NULL, lng REAL NOT NULL, speed REAL NOT NULL, course REAL, odo REAL, ign INTEGER, volt REAL,
+             device_id BIGINT NOT NULL, t BIGINT NOT NULL,
+             lat FLOAT NOT NULL, lng FLOAT NOT NULL, speed FLOAT NOT NULL, course FLOAT, odo FLOAT, ign BIGINT, volt FLOAT,
              PRIMARY KEY (device_id, t)
-           ) WITHOUT ROWID;
+           );
            CREATE TABLE days (                        -- made from points
-             device_id INTEGER NOT NULL, date TEXT NOT NULL,
-             km REAL NOT NULL, move_min INTEGER NOT NULL, max_speed REAL NOT NULL, trips INTEGER NOT NULL,
-             first_t INTEGER, last_t INTEGER, points INTEGER NOT NULL,
+             device_id BIGINT NOT NULL, date NVARCHAR(40) NOT NULL,
+             km FLOAT NOT NULL, move_min BIGINT NOT NULL, max_speed FLOAT NOT NULL, trips BIGINT NOT NULL,
+             first_t BIGINT, last_t BIGINT, points BIGINT NOT NULL,
              PRIMARY KEY (device_id, date)
-           ) WITHOUT ROWID;
+           );
         """,
     ];
 
@@ -224,7 +224,7 @@ public sealed class Gps
     Gps(ModuleContext ctx)
     {
         _ctx = ctx; _rental = ctx.Db;
-        _db = new Db(Path.Combine(ctx.DataDir, "gps.db"));
+        _db = ctx.OpenDb("gps");
         _db.Migrate(Migrations);
     }
 
@@ -232,7 +232,7 @@ public sealed class Gps
     {
         var g = new Gps(ctx);
         g.Map(ctx.Router.Sub("/gps"));
-        _ = Task.Run(g.Loop);
+        if (BackgroundJobs.Enabled) _ = Task.Run(g.Loop);
     }
 
     // ---------- helpers ----------
@@ -244,7 +244,7 @@ public sealed class Gps
     /// <summary>Now on the site's clock (Thailand has no summer time), whatever the time zone of the server.</summary>
     static long Now() => ToT(DateTime.UtcNow.AddHours(7));
 
-    JsonObject Settings() => J.ParseObject(_rental.Get("SELECT value FROM settings WHERE key = ?", SettingsKey)?.Str("value"));
+    JsonObject Settings() => J.ParseObject(_rental.Get("SELECT value FROM settings WHERE [key] = ?", SettingsKey)?.Str("value"));
     bool Ready(JsonObject s) => J.Truthy(J.Get(s, "enabled")) && J.Str(J.Get(s, "user")) != "" && J.Str(J.Get(s, "pass")) != "";
 
     /// <summary>"1-13.9-0" -> ignition on, 13.9 V (older trackers only send the first part).</summary>
@@ -308,7 +308,7 @@ public sealed class Gps
                 var id = (long)J.NumOr0(o["id"]);
                 if (id <= 0) continue;
                 var name = J.Str(o["name"]).Trim();
-                _db.Run("INSERT INTO devices (id, synced) VALUES (?, ?) ON CONFLICT(id) DO NOTHING", id, start);
+                _db.InsertIgnore("devices", ("id", id), ("synced", start));
                 _db.Run("UPDATE devices SET listed = 1, name = ?, model = ?, car_id = CASE WHEN car_manual = 1 THEN car_id ELSE ? END WHERE id = ?", name, J.Str(o["modelName"]), CarOf(name), id);
                 if (ToPoint(o, "dataContext") is { } p)
                     _db.Run("UPDATE devices SET lat = ?, lng = ?, speed = ?, course = ?, odo = ?, ign = ?, volt = ?, t = ?, stop_min = ? WHERE id = ?",
@@ -337,9 +337,14 @@ public sealed class Gps
     void SavePoints(long device, List<Point> list) => _db.Tx(() =>
     {
         var dates = new HashSet<string>();
-        foreach (var p in list)
-            if (_db.Run("INSERT OR IGNORE INTO points (device_id, t, lat, lng, speed, course, odo, ign, volt) VALUES (?,?,?,?,?,?,?,?,?)", device, p.T, p.Lat, p.Lng, p.Speed, p.Course, p.Odo, p.Ign, p.Volt).Changes > 0)
-                dates.Add(DateOf(p.T));
+        // many rows per statement: a page of history holds hundreds of points
+        var have = _db.All("SELECT t FROM points WHERE device_id = ? AND t BETWEEN ? AND ?", device, list.Min(p => p.T), list.Max(p => p.T)).Select(r => r.Long("t")).ToHashSet();
+        foreach (var part in list.Where(p => have.Add(p.T)).Chunk(200))
+        {
+            _db.Run($"INSERT INTO points (device_id, t, lat, lng, speed, course, odo, ign, volt) VALUES {string.Join(",", Enumerable.Repeat("(?,?,?,?,?,?,?,?,?)", part.Length))}",
+                [.. part.SelectMany(p => new object?[] { device, p.T, p.Lat, p.Lng, p.Speed, p.Course, p.Odo, p.Ign, p.Volt })]);
+            foreach (var p in part) dates.Add(DateOf(p.T));
+        }
         // the first kilometres of a day count from the last point before it, so the day after a changed one is redone too
         foreach (var d in dates.SelectMany(d => new[] { d, DateOf(ParseT(d)!.Value + 86400) }).ToHashSet()) SaveDay(device, d);
     });
@@ -348,7 +353,7 @@ public sealed class Gps
     {
         var from = ParseT(date)!.Value;
         static Point P(Row r) => new(r.Long("t"), r.Dbl("lat"), r.Dbl("lng"), r.Dbl("speed"), r.Dbl("course"), r.Dbl("odo"), r.LongN("ign"), r.DblN("volt"));
-        var before = _db.Get("SELECT * FROM points WHERE device_id = ? AND t < ? ORDER BY t DESC LIMIT 1", device, from);
+        var before = _db.Get("SELECT TOP 1 * FROM points WHERE device_id = ? AND t < ? ORDER BY t DESC", device, from);
         return (before is null ? null : P(before), [.. _db.All("SELECT * FROM points WHERE device_id = ? AND t >= ? AND t < ? ORDER BY t", device, from, from + 86400).Select(P)]);
     }
 
@@ -394,8 +399,9 @@ public sealed class Gps
         double km = Km(before, p[0]);
         for (var i = 1; i < p.Count; i++) km += Km(p[i - 1], p[i]);
         var trips = Trips(p);
-        _db.Run("INSERT OR REPLACE INTO days (device_id, date, km, move_min, max_speed, trips, first_t, last_t, points) VALUES (?,?,?,?,?,?,?,?,?)", device, date,
-            Math.Round(km, 2), trips.Sum(t => t.End - t.Start) / 60, p.Max(x => x.Speed), trips.Count, trips.Count > 0 ? trips[0].Start : null, trips.Count > 0 ? trips[^1].End : null, p.Count);
+        _db.Upsert("days", [("device_id", device), ("date", date)],
+            ("km", Math.Round(km, 2)), ("move_min", trips.Sum(t => t.End - t.Start) / 60), ("max_speed", p.Max(x => x.Speed)), ("trips", trips.Count),
+            ("first_t", trips.Count > 0 ? trips[0].Start : null), ("last_t", trips.Count > 0 ? trips[^1].End : null), ("points", p.Count));
     }
 
     /// <summary>Copies new history of every car, then older history while there is time left.</summary>
@@ -418,11 +424,11 @@ public sealed class Gps
                 var to = Math.Min(from + 86400, now);
                 var last = await Copy(s, id, from, to);
                 from = to < now ? to : Math.Max(from, last ?? from);
-                _db.Run("UPDATE devices SET synced = MAX(COALESCE(synced, 0), ?) WHERE id = ?", from, id);
+                _db.Run("UPDATE devices SET synced = ? WHERE id = ? AND COALESCE(synced, 0) < ?", from, id, from);
                 if (to >= now) break;
             }
         }
-        while (DateTime.UtcNow <= until && _db.Get("SELECT id, back_at, back_to FROM devices WHERE listed = 1 AND back_at IS NOT NULL ORDER BY back_to - back_at DESC LIMIT 1") is { } b)
+        while (DateTime.UtcNow <= until && _db.Get("SELECT TOP 1 id, back_at, back_to FROM devices WHERE listed = 1 AND back_at IS NOT NULL ORDER BY back_to - back_at DESC") is { } b)
         {
             // newest day first
             long to = b.Long("back_to"), from = Math.Max(b.Long("back_at"), to - 86400);
@@ -517,7 +523,7 @@ public sealed class Gps
                 pass = J.Str(J.Get(s, "pass"));
             }
             var o = new JsonObject { ["user"] = user, ["pass"] = pass, ["enabled"] = J.Truthy(J.Get(req.Body, "enabled")) };
-            void Save() => _rental.Run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", SettingsKey, o.ToJsonString());
+            void Save() => _rental.PutSetting(SettingsKey, o.ToJsonString());
             if (!J.Truthy(o["enabled"])) { Save(); _error = ""; return new { cars = 0 }; }
             if (!await _busy.WaitAsync(TimeSpan.FromSeconds(75))) throw new Exception("ระบบกำลังดึงข้อมูลอยู่ ลองอีกครั้งในอีกสักครู่");
             try
@@ -535,7 +541,7 @@ public sealed class Gps
         });
         r.Delete("/settings", _ctx.RequireAdmin, _ =>
         {
-            _rental.Run("DELETE FROM settings WHERE key = ?", SettingsKey); // the copied history stays
+            _rental.Run("DELETE FROM settings WHERE [key] = ?", SettingsKey); // the copied history stays
             _error = "";
             return null;
         });

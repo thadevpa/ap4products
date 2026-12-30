@@ -1,4 +1,4 @@
-// Rental-car income/expense module. Own database: data/modules/rental.db
+// Rental-car income/expense module. Own database schema: rental
 // Customers live in the core DB; this module only stores customer_id and asks core for names.
 using System.Text.Json.Nodes;
 using Ap4.Core;
@@ -11,188 +11,210 @@ public sealed class RentalModule : IAppModule
     [
         """
         CREATE TABLE cars (
-             id INTEGER PRIMARY KEY,
-             code TEXT NOT NULL DEFAULT '',          -- e.g. ตั๊ก#1
-             name TEXT NOT NULL,                     -- e.g. yaris จร6549 ขาว
-             plate TEXT NOT NULL DEFAULT '',
-             partner TEXT NOT NULL DEFAULT '',       -- หุ้นส่วน/เจ้าของ เช่น ตั๊ก ต๋อง เปิ้ล
-             cost_type TEXT NOT NULL DEFAULT 'ค่างวด', -- ค่างวด | ค่าเช่าช่วง
-             default_rate REAL,
-             sort INTEGER NOT NULL DEFAULT 0,
-             active INTEGER NOT NULL DEFAULT 1,
-             note TEXT NOT NULL DEFAULT ''
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             code NVARCHAR(100) NOT NULL DEFAULT '',          -- e.g. ตั๊ก#1
+             name NVARCHAR(MAX) NOT NULL,                     -- e.g. yaris จร6549 ขาว
+             plate NVARCHAR(MAX) NOT NULL DEFAULT '',
+             partner NVARCHAR(MAX) NOT NULL DEFAULT '',       -- หุ้นส่วน/เจ้าของ เช่น ตั๊ก ต๋อง เปิ้ล
+             cost_type NVARCHAR(MAX) NOT NULL DEFAULT 'ค่างวด', -- ค่างวด | ค่าเช่าช่วง
+             default_rate FLOAT,
+             sort FLOAT NOT NULL DEFAULT 0,
+             active BIGINT NOT NULL DEFAULT 1,
+             note NVARCHAR(MAX) NOT NULL DEFAULT ''
            );
            CREATE TABLE income_rows (
-             id INTEGER PRIMARY KEY,
-             year INTEGER NOT NULL, month INTEGER NOT NULL,
-             car_id INTEGER REFERENCES cars(id),
-             customer_id INTEGER,                    -- core.customers.id (other DB, no FK)
-             renter_name TEXT NOT NULL DEFAULT '',   -- name as typed/snapshot
-             rate REAL,
-             deposit TEXT NOT NULL DEFAULT '',       -- ประกัน/ดาวน์
-             note TEXT NOT NULL DEFAULT '',
-             sort INTEGER NOT NULL DEFAULT 0
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             year BIGINT NOT NULL, month BIGINT NOT NULL,
+             car_id BIGINT REFERENCES cars(id),
+             customer_id BIGINT,                    -- core.customers.id (other DB, no FK)
+             renter_name NVARCHAR(MAX) NOT NULL DEFAULT '',   -- name as typed/snapshot
+             rate FLOAT,
+             deposit NVARCHAR(MAX) NOT NULL DEFAULT '',       -- ประกัน/ดาวน์
+             note NVARCHAR(MAX) NOT NULL DEFAULT '',
+             sort FLOAT NOT NULL DEFAULT 0
            );
            CREATE INDEX income_rows_ym ON income_rows(year, month);
            CREATE TABLE income_cells (
-             row_id INTEGER NOT NULL REFERENCES income_rows(id) ON DELETE CASCADE,
-             day INTEGER NOT NULL CHECK (day BETWEEN 1 AND 31),
-             amount REAL,                             -- numeric value
-             mark TEXT,                               -- non-numeric text like '-', 'ศ', 'ฟ'
+             row_id BIGINT NOT NULL REFERENCES income_rows(id) ON DELETE CASCADE,
+             day BIGINT NOT NULL CHECK (day BETWEEN 1 AND 31),
+             amount FLOAT,                             -- numeric value
+             mark NVARCHAR(MAX),                               -- non-numeric text like '-', 'ศ', 'ฟ'
              PRIMARY KEY (row_id, day)
            );
            CREATE TABLE expense_rows (
-             id INTEGER PRIMARY KEY,
-             year INTEGER NOT NULL, month INTEGER NOT NULL,
-             car_id INTEGER REFERENCES cars(id),      -- NULL = ทั่วไป/อื่นๆ
-             description TEXT NOT NULL DEFAULT '',
-             recurring INTEGER NOT NULL DEFAULT 0,    -- copied to next month
-             note TEXT NOT NULL DEFAULT '',
-             sort INTEGER NOT NULL DEFAULT 0
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             year BIGINT NOT NULL, month BIGINT NOT NULL,
+             car_id BIGINT REFERENCES cars(id),      -- NULL = ทั่วไป/อื่นๆ
+             description NVARCHAR(MAX) NOT NULL DEFAULT '',
+             recurring BIGINT NOT NULL DEFAULT 0,    -- copied to next month
+             note NVARCHAR(MAX) NOT NULL DEFAULT '',
+             sort FLOAT NOT NULL DEFAULT 0
            );
            CREATE INDEX expense_rows_ym ON expense_rows(year, month);
            CREATE TABLE expense_cells (
-             row_id INTEGER NOT NULL REFERENCES expense_rows(id) ON DELETE CASCADE,
-             day INTEGER NOT NULL CHECK (day BETWEEN 1 AND 31),
-             amount REAL,
-             mark TEXT,
+             row_id BIGINT NOT NULL REFERENCES expense_rows(id) ON DELETE CASCADE,
+             day BIGINT NOT NULL CHECK (day BETWEEN 1 AND 31),
+             amount FLOAT,
+             mark NVARCHAR(MAX),
              PRIMARY KEY (row_id, day)
            );
         """,
         // 2: long-term rental contracts (form fields kept as JSON) + module settings (e.g. lessor defaults)
         """
         CREATE TABLE contracts (
-             id INTEGER PRIMARY KEY,
-             contract_no TEXT NOT NULL DEFAULT '',
-             car_id INTEGER REFERENCES cars(id),
-             customer_id INTEGER,                    -- core.customers.id of the tenant
-             guarantor_id INTEGER,                   -- core.customers.id of the guarantor
-             start_date TEXT, end_date TEXT,
-             rate REAL,
-             status TEXT NOT NULL DEFAULT 'draft',   -- draft | active | closed
-             data TEXT NOT NULL DEFAULT '{}',
-             created_at TEXT NOT NULL DEFAULT (datetime('now')),
-             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             contract_no NVARCHAR(MAX) NOT NULL DEFAULT '',
+             car_id BIGINT REFERENCES cars(id),
+             customer_id BIGINT,                    -- core.customers.id of the tenant
+             guarantor_id BIGINT,                   -- core.customers.id of the guarantor
+             start_date NVARCHAR(40), end_date NVARCHAR(40),
+             rate FLOAT,
+             status NVARCHAR(20) NOT NULL DEFAULT 'draft',   -- draft | active | closed
+             data NVARCHAR(MAX) NOT NULL DEFAULT '{}',
+             created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120)),
+             updated_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120))
            );
-           CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+           CREATE TABLE settings ([key] NVARCHAR(200) NOT NULL PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
         """,
         // 3: monthly invoices/receipts (ใบแจ้งหนี้/ใบเสร็จรับเงิน), one per income row
         """
         CREATE TABLE receipts (
-             id INTEGER PRIMARY KEY,
-             doc_no TEXT NOT NULL UNIQUE,
-             year INTEGER NOT NULL, month INTEGER NOT NULL,
-             income_row_id INTEGER,                  -- source row (no FK: receipt outlives the row)
-             car_id INTEGER,
-             customer_id INTEGER,                    -- core.customers.id
-             customer_name TEXT NOT NULL DEFAULT '', customer_address TEXT NOT NULL DEFAULT '',
-             customer_tax_id TEXT NOT NULL DEFAULT '', customer_phone TEXT NOT NULL DEFAULT '', customer_branch TEXT NOT NULL DEFAULT '',
-             issue_date TEXT, due_date TEXT,
-             items TEXT NOT NULL DEFAULT '[]',       -- [{description, qty, unit_price}]
-             total REAL NOT NULL DEFAULT 0,
-             note TEXT NOT NULL DEFAULT '',
-             payment TEXT NOT NULL DEFAULT '{}',     -- {paid, method, bank, ref, date, amount}
-             status TEXT NOT NULL DEFAULT 'issued',  -- issued | void
-             created_at TEXT NOT NULL DEFAULT (datetime('now')),
-             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             doc_no NVARCHAR(200) NOT NULL UNIQUE,
+             year BIGINT NOT NULL, month BIGINT NOT NULL,
+             income_row_id BIGINT,                  -- source row (no FK: receipt outlives the row)
+             car_id BIGINT,
+             customer_id BIGINT,                    -- core.customers.id
+             customer_name NVARCHAR(MAX) NOT NULL DEFAULT '', customer_address NVARCHAR(MAX) NOT NULL DEFAULT '',
+             customer_tax_id NVARCHAR(MAX) NOT NULL DEFAULT '', customer_phone NVARCHAR(MAX) NOT NULL DEFAULT '', customer_branch NVARCHAR(MAX) NOT NULL DEFAULT '',
+             issue_date NVARCHAR(40), due_date NVARCHAR(40),
+             items NVARCHAR(MAX) NOT NULL DEFAULT '[]',       -- [{description, qty, unit_price}]
+             total FLOAT NOT NULL DEFAULT 0,
+             note NVARCHAR(MAX) NOT NULL DEFAULT '',
+             payment NVARCHAR(MAX) NOT NULL DEFAULT '{}',     -- {paid, method, bank, ref, date, amount}
+             status NVARCHAR(20) NOT NULL DEFAULT 'issued',  -- issued | void
+             created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120)),
+             updated_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120))
            );
            CREATE INDEX receipts_ym ON receipts(year, month);
            CREATE INDEX receipts_row ON receipts(income_row_id);
         """,
         // 4: car registration details + tax and insurance history
         """
-        ALTER TABLE cars ADD COLUMN brand TEXT NOT NULL DEFAULT '';
-           ALTER TABLE cars ADD COLUMN model TEXT NOT NULL DEFAULT '';
-           ALTER TABLE cars ADD COLUMN color TEXT NOT NULL DEFAULT '';
-           ALTER TABLE cars ADD COLUMN reg_year TEXT NOT NULL DEFAULT '';      -- ปีที่จดทะเบียน (พ.ศ. หรือ ค.ศ. ตามที่กรอก)
-           ALTER TABLE cars ADD COLUMN reg_date TEXT NOT NULL DEFAULT '';      -- วันที่จดทะเบียน (YYYY-MM-DD)
-           ALTER TABLE cars ADD COLUMN plate_province TEXT NOT NULL DEFAULT '';
-           ALTER TABLE cars ADD COLUMN vin TEXT NOT NULL DEFAULT '';           -- เลขตัวถัง
-           ALTER TABLE cars ADD COLUMN engine_no TEXT NOT NULL DEFAULT '';     -- เลขเครื่องยนต์/มอเตอร์
+        ALTER TABLE cars ADD brand NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE cars ADD model NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE cars ADD color NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE cars ADD reg_year NVARCHAR(MAX) NOT NULL DEFAULT '';      -- ปีที่จดทะเบียน (พ.ศ. หรือ ค.ศ. ตามที่กรอก)
+           ALTER TABLE cars ADD reg_date NVARCHAR(40) NOT NULL DEFAULT '';      -- วันที่จดทะเบียน (YYYY-MM-DD)
+           ALTER TABLE cars ADD plate_province NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE cars ADD vin NVARCHAR(MAX) NOT NULL DEFAULT '';           -- เลขตัวถัง
+           ALTER TABLE cars ADD engine_no NVARCHAR(MAX) NOT NULL DEFAULT '';     -- เลขเครื่องยนต์/มอเตอร์
            CREATE TABLE car_taxes (
-             id INTEGER PRIMARY KEY,
-             car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
-             paid_date TEXT NOT NULL DEFAULT '',     -- วันที่ต่อภาษี
-             expiry_date TEXT NOT NULL DEFAULT '',   -- วันสิ้นอายุภาษี
-             amount REAL,
-             note TEXT NOT NULL DEFAULT ''
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             car_id BIGINT NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+             paid_date NVARCHAR(40) NOT NULL DEFAULT '',     -- วันที่ต่อภาษี
+             expiry_date NVARCHAR(40) NOT NULL DEFAULT '',   -- วันสิ้นอายุภาษี
+             amount FLOAT,
+             note NVARCHAR(MAX) NOT NULL DEFAULT ''
            );
            CREATE INDEX car_taxes_car ON car_taxes(car_id);
            CREATE TABLE car_insurances (
-             id INTEGER PRIMARY KEY,
-             car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
-             kind TEXT NOT NULL DEFAULT 'ประกันภัย', -- ประกันภัย | พ.ร.บ.
-             company TEXT NOT NULL DEFAULT '',
-             policy_no TEXT NOT NULL DEFAULT '',
-             coverage TEXT NOT NULL DEFAULT '',      -- ชั้น 1 / 2+ / 3+ / 3
-             start_date TEXT NOT NULL DEFAULT '',
-             end_date TEXT NOT NULL DEFAULT '',
-             premium REAL,
-             sum_insured REAL,
-             note TEXT NOT NULL DEFAULT ''
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             car_id BIGINT NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+             kind NVARCHAR(MAX) NOT NULL DEFAULT 'ประกันภัย', -- ประกันภัย | พ.ร.บ.
+             company NVARCHAR(MAX) NOT NULL DEFAULT '',
+             policy_no NVARCHAR(MAX) NOT NULL DEFAULT '',
+             coverage NVARCHAR(MAX) NOT NULL DEFAULT '',      -- ชั้น 1 / 2+ / 3+ / 3
+             start_date NVARCHAR(40) NOT NULL DEFAULT '',
+             end_date NVARCHAR(40) NOT NULL DEFAULT '',
+             premium FLOAT,
+             sum_insured FLOAT,
+             note NVARCHAR(MAX) NOT NULL DEFAULT ''
            );
            CREATE INDEX car_insurances_car ON car_insurances(car_id);
         """,
         // 5: LINE — secret share link per receipt + when it was sent / reminded
         """
-        ALTER TABLE receipts ADD COLUMN share_token TEXT;
-           ALTER TABLE receipts ADD COLUMN line_sent_at TEXT;
-           ALTER TABLE receipts ADD COLUMN reminded_at TEXT;
-           ALTER TABLE receipts ADD COLUMN remind_count INTEGER NOT NULL DEFAULT 0;
-           CREATE UNIQUE INDEX receipts_share ON receipts(share_token);
+        ALTER TABLE receipts ADD share_token NVARCHAR(100);
+           ALTER TABLE receipts ADD line_sent_at NVARCHAR(40);
+           ALTER TABLE receipts ADD reminded_at NVARCHAR(40);
+           ALTER TABLE receipts ADD remind_count BIGINT NOT NULL DEFAULT 0;
+           GO
+           CREATE UNIQUE INDEX receipts_share ON receipts(share_token) WHERE share_token IS NOT NULL;
         """,
         // 6: maintenance history + link from car history records to the expense sheet
         """
         CREATE TABLE car_maintenance (
-             id INTEGER PRIMARY KEY,
-             car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
-             service_date TEXT NOT NULL DEFAULT '',
-             kind TEXT NOT NULL DEFAULT 'เช็คระยะ',   -- เช็คระยะ | ยาง | ซ่อม | ...
-             mileage INTEGER,                         -- เลขไมล์ตอนเข้ารับบริการ
-             garage TEXT NOT NULL DEFAULT '',         -- อู่/ศูนย์บริการ
-             description TEXT NOT NULL DEFAULT '',    -- รายการที่ทำ
-             amount REAL,
-             next_date TEXT NOT NULL DEFAULT '',      -- นัดครั้งถัดไป
-             next_mileage INTEGER,
-             note TEXT NOT NULL DEFAULT ''
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             car_id BIGINT NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+             service_date NVARCHAR(40) NOT NULL DEFAULT '',
+             kind NVARCHAR(MAX) NOT NULL DEFAULT 'เช็คระยะ',   -- เช็คระยะ | ยาง | ซ่อม | ...
+             mileage BIGINT,                         -- เลขไมล์ตอนเข้ารับบริการ
+             garage NVARCHAR(MAX) NOT NULL DEFAULT '',         -- อู่/ศูนย์บริการ
+             description NVARCHAR(MAX) NOT NULL DEFAULT '',    -- รายการที่ทำ
+             amount FLOAT,
+             next_date NVARCHAR(40) NOT NULL DEFAULT '',      -- นัดครั้งถัดไป
+             next_mileage BIGINT,
+             note NVARCHAR(MAX) NOT NULL DEFAULT ''
            );
            CREATE INDEX car_maintenance_car ON car_maintenance(car_id);
            -- 'taxes:12' | 'insurances:3' | 'maintenance:5' when the row was made from a car history record
-           ALTER TABLE expense_rows ADD COLUMN source TEXT;
-           CREATE UNIQUE INDEX expense_rows_source ON expense_rows(source);
+           ALTER TABLE expense_rows ADD source NVARCHAR(200);
+           GO
+           CREATE UNIQUE INDEX expense_rows_source ON expense_rows(source) WHERE source IS NOT NULL;
         """,
         // 7: background colours of cells in the month sheet, per row: JSON {"d5":"#ff0000","car_id":"#00ff00"}
         """
-           ALTER TABLE income_rows ADD COLUMN colors TEXT;
-           ALTER TABLE expense_rows ADD COLUMN colors TEXT;
+           ALTER TABLE income_rows ADD colors NVARCHAR(MAX);
+           ALTER TABLE expense_rows ADD colors NVARCHAR(MAX);
         """,
         // 8: transfer slips received by the LINE bot (or uploaded), read by AI and recorded in the month sheet
         """
            CREATE TABLE slips (
-             id INTEGER PRIMARY KEY,
-             message_id TEXT UNIQUE,                  -- LINE message id; NULL = uploaded by staff
-             line_user_id TEXT NOT NULL DEFAULT '', line_name TEXT NOT NULL DEFAULT '', in_group INTEGER NOT NULL DEFAULT 0,
-             image TEXT NOT NULL DEFAULT '',          -- file name in data/slips
-             status TEXT NOT NULL DEFAULT 'reading',  -- reading | review | recorded | duplicate | rejected | not_slip | error
-             reason TEXT NOT NULL DEFAULT '',         -- why it was not recorded automatically
-             amount REAL, pay_date TEXT NOT NULL DEFAULT '', pay_time TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '',
-             sender_name TEXT NOT NULL DEFAULT '', sender_bank TEXT NOT NULL DEFAULT '',
-             receiver_name TEXT NOT NULL DEFAULT '', receiver_bank TEXT NOT NULL DEFAULT '', receiver_account TEXT NOT NULL DEFAULT '',
-             confidence TEXT NOT NULL DEFAULT '', ai_note TEXT NOT NULL DEFAULT '',
-             row_id INTEGER, day INTEGER, recorded_amount REAL, prev_mark TEXT,   -- where it was recorded (income_cells), for undo
-             recorded_by TEXT NOT NULL DEFAULT '', recorded_at TEXT,
-             created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+             id BIGINT IDENTITY(1,1) PRIMARY KEY,
+             message_id NVARCHAR(200),                  -- LINE message id; NULL = uploaded by staff
+             line_user_id NVARCHAR(200) NOT NULL DEFAULT '', line_name NVARCHAR(MAX) NOT NULL DEFAULT '', in_group BIGINT NOT NULL DEFAULT 0,
+             image NVARCHAR(MAX) NOT NULL DEFAULT '',          -- file name in data/slips
+             status NVARCHAR(20) NOT NULL DEFAULT 'reading',  -- reading | review | recorded | duplicate | rejected | not_slip | error
+             reason NVARCHAR(MAX) NOT NULL DEFAULT '',         -- why it was not recorded automatically
+             amount FLOAT, pay_date NVARCHAR(40) NOT NULL DEFAULT '', pay_time NVARCHAR(MAX) NOT NULL DEFAULT '', ref NVARCHAR(200) NOT NULL DEFAULT '',
+             sender_name NVARCHAR(MAX) NOT NULL DEFAULT '', sender_bank NVARCHAR(MAX) NOT NULL DEFAULT '',
+             receiver_name NVARCHAR(MAX) NOT NULL DEFAULT '', receiver_bank NVARCHAR(MAX) NOT NULL DEFAULT '', receiver_account NVARCHAR(MAX) NOT NULL DEFAULT '',
+             confidence NVARCHAR(MAX) NOT NULL DEFAULT '', ai_note NVARCHAR(MAX) NOT NULL DEFAULT '',
+             row_id BIGINT, day BIGINT, recorded_amount FLOAT, prev_mark NVARCHAR(MAX),   -- where it was recorded (income_cells), for undo
+             recorded_by NVARCHAR(MAX) NOT NULL DEFAULT '', recorded_at NVARCHAR(40),
+             created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSDATETIME(), 120))
            );
+           CREATE UNIQUE INDEX slips_message ON slips(message_id) WHERE message_id IS NOT NULL;
            CREATE INDEX slips_status ON slips(status);
            CREATE INDEX slips_ref ON slips(ref);
         """,
         // 9: receipts as tax invoices. total stays the amount to pay (VAT included)
         """
-           ALTER TABLE receipts ADD COLUMN vat_mode TEXT NOT NULL DEFAULT '';  -- '' no VAT shown | incl (prices include VAT) | excl (VAT added)
-           ALTER TABLE receipts ADD COLUMN vat REAL NOT NULL DEFAULT 0;
+           ALTER TABLE receipts ADD vat_mode NVARCHAR(MAX) NOT NULL DEFAULT '';  -- '' no VAT shown | incl (prices include VAT) | excl (VAT added)
+           ALTER TABLE receipts ADD vat FLOAT NOT NULL DEFAULT 0;
         """,
         // 10: VAT report
         VatReport.Migration,
+        // 11: a slip can also be matched to an amount that is already in the month sheet (nothing is added to the sheet)
+        """
+           ALTER TABLE slips ADD match_kind NVARCHAR(20);      -- income | expense
+           ALTER TABLE slips ADD match_row BIGINT;             -- income_rows.id / expense_rows.id
+           ALTER TABLE slips ADD match_day BIGINT;
+           ALTER TABLE slips ADD matched_by NVARCHAR(MAX) NOT NULL DEFAULT '';
+           ALTER TABLE slips ADD matched_at NVARCHAR(40);
+           GO
+           CREATE UNIQUE INDEX slips_match ON slips(match_kind, match_row, match_day) WHERE match_kind IS NOT NULL;
+        """,
+        // 12: money in or money out
+        """
+           ALTER TABLE slips ADD kind NVARCHAR(20) NOT NULL DEFAULT '';            -- income | expense | '' = not known
+           ALTER TABLE slips ADD kind_by NVARCHAR(MAX) NOT NULL DEFAULT '';        -- who chose it, '' = worked out from the accounts
+           ALTER TABLE slips ADD sender_account NVARCHAR(MAX) NOT NULL DEFAULT '';
+           GO
+           UPDATE slips SET kind = CASE WHEN status = 'matched' THEN match_kind ELSE 'income' END
+             WHERE status IN ('matched','recorded') OR line_user_id <> '';
+        """,
     ];
 
     public string Id => "rental";
@@ -204,7 +226,7 @@ public sealed class RentalModule : IAppModule
     public IReadOnlyList<MenuItem> Menu { get; } =
     [
         new("บันทึกรายเดือน", "month.html"),
-        new("สลิปจากไลน์", "slips.html"),
+        new("สลิปโอนเงิน", "slips.html"),
         new("สรุปทั้งปี", "summary.html"),
         new("แผนที่รถ (GPS)", "gps.html"),
         new("ประวัติการวิ่ง (GPS)", "gps-history.html"),
@@ -216,9 +238,10 @@ public sealed class RentalModule : IAppModule
     ];
     public IReadOnlyList<Feature> Features { get; } =
     [
-        new("slips", "อ่านสลิปจากไลน์", "อ่านรูปสลิปที่ลูกค้าส่งเข้าแชทบอทด้วย AI แล้วลงยอดรายได้ (คิดค่า AI ต่อรูป) ถ้าปิด ระบบจะไม่เก็บและไม่อ่านรูปที่ส่งเข้ามา", "slips.html"),
+        new("slips", "อ่านสลิปจากไลน์", "อ่านรูปสลิปที่ลูกค้าส่งเข้าแชทบอทด้วย AI แล้วลงยอดรายได้ (คิดค่า AI ต่อรูป) ถ้าปิด ระบบจะไม่เก็บและไม่อ่านรูปที่ส่งเข้ามา (หน้า สลิปโอนเงิน ยังอัปโหลดเองได้)"),
     ];
     public IReadOnlyList<string> Migrations => MigrationList;
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ExtraDbs { get; } = new Dictionary<string, IReadOnlyList<string>> { ["gps"] = Gps.Migrations };
 
     public void Setup(ModuleContext ctx)
     {

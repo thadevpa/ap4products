@@ -58,7 +58,7 @@ internal sealed class RoomsRoutes
     // ---------- settings ----------
     JsonObject GetSettings()
     {
-        var r = db.Get("SELECT value FROM settings WHERE key = 'rooms'");
+        var r = db.Get("SELECT value FROM settings WHERE [key] = 'rooms'");
         var st = new JsonObject
         {
             ["inv_prefix"] = "RINV", ["rc_prefix"] = "RREC", ["run_digits"] = 3.0, ["water_rate"] = 18.0, ["elec_rate"] = 8.0,
@@ -92,7 +92,7 @@ internal sealed class RoomsRoutes
             cur[k] = NumNode(Math.Max(Or0(NumOrNull(cur[k]) ?? 0), 0));
         var dd = Num(cur["due_day"]); if (!J.Truthy(dd)) dd = 5;
         cur["due_day"] = NumNode(Math.Min(Math.Max(Round(dd), 1), 28));
-        db.Run("INSERT INTO settings (key, value) VALUES ('rooms', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", Stringify(cur));
+        db.PutSetting("rooms", Stringify(cur));
         return cur;
     }
 
@@ -135,7 +135,7 @@ internal sealed class RoomsRoutes
     {
         var st = GetSettings();
         var rows = db.All(@"SELECT r.* FROM rooms r JOIN buildings b ON b.id = r.building_id
-      WHERE (? OR r.active = 1) AND (? IS NULL OR r.building_id = ?) ORDER BY b.sort, b.id, r.sort, r.name", all ? 1 : 0, null, null);
+      WHERE (? = 1 OR r.active = 1) AND (? IS NULL OR r.building_id = ?) ORDER BY b.sort, b.id, r.sort, r.name", all ? 1 : 0, null, null);
         var cust = customers.GetMany(rows.Select(r => r.LongN("customer_id")));
         return rows.Select(r =>
         {
@@ -276,10 +276,7 @@ internal sealed class RoomsRoutes
             ["water_src"] = b.ContainsKey("water_curr") ? (StrictStr(b["water_src"]) == "ai" ? "ai" : "") : old is not null && old.Truthy("water_src") ? old.Val("water_src") : "",
             ["elec_src"] = b.ContainsKey("elec_curr") ? (StrictStr(b["elec_src"]) == "ai" ? "ai" : "") : old is not null && old.Truthy("elec_src") ? old.Val("elec_src") : "",
         };
-        var keys = row.Keys.ToList();
-        db.Run($@"INSERT INTO meters (room_id, year, month, {string.Join(", ", keys)}) VALUES (?, ?, ?, {string.Join(", ", keys.Select(_ => "?"))})
-      ON CONFLICT(room_id, year, month) DO UPDATE SET {string.Join(", ", keys.Select(k => $"{k} = excluded.{k}"))}",
-            [Arg(roomId), y, m, .. keys.Select(k => row[k])]);
+        db.Upsert("meters", [("room_id", Arg(roomId)), ("year", y), ("month", m)], [.. row.Select(kv => (kv.Key, kv.Value))]);
         return MeterSheet(y, m).FirstOrDefault(x => Eq(x.Val("room_id"), roomId));
     }
 
@@ -301,7 +298,7 @@ internal sealed class RoomsRoutes
         var st = GetSettings();
         var bas = prefix + y.ToString(System.Globalization.CultureInfo.InvariantCulture) + Pad2(m);
         double max = 0;
-        foreach (var r in db.All($"SELECT {col} AS no FROM bills WHERE substr({col}, 1, ?) = ?", bas.Length, bas))
+        foreach (var r in db.All($"SELECT {col} AS no FROM bills WHERE LEFT({col}, ?) = ?", bas.Length, bas))
         {
             var s = r.Str("no");
             var n = J.Number(s.Length > bas.Length ? s[bas.Length..] : "");
@@ -481,7 +478,7 @@ internal sealed class RoomsRoutes
             ["status"] = StrictStr(b["status"]) is "issued" or "void" ? StrictStr(b["status"]) : prev.Val("status"),
         };
         var keys = row.Keys.ToList();
-        db.Run($"UPDATE bills SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = datetime('now') WHERE id = ?", [.. keys.Select(k => row[k]), Arg(id)]);
+        db.Run($"UPDATE bills SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = @utcnow WHERE id = ?", [.. keys.Select(k => row[k]), Arg(id)]);
         return Load(id);
     }
 
@@ -727,8 +724,8 @@ internal sealed class RoomsRoutes
                         new PushMeta("rooms", x.Truthy("receipt_no") ? x.Str("receipt_no") : x.Str("doc_no"), kind == "reminder" ? "reminder" : "receipt",
                             $"{x.Str("room_label")} {x.Str("doc_no")} {x.Str("total")}", req.Username));
                     db.Run(kind == "reminder"
-                        ? "UPDATE bills SET reminded_at = datetime('now', 'localtime'), remind_count = remind_count + 1 WHERE id = ?"
-                        : "UPDATE bills SET line_sent_at = datetime('now', 'localtime') WHERE id = ?", Arg(id));
+                        ? "UPDATE bills SET reminded_at = @localnow, remind_count = remind_count + 1 WHERE id = ?"
+                        : "UPDATE bills SET line_sent_at = @localnow WHERE id = ?", Arg(id));
                     results.Add((true, new { id = Out(id), doc_no = x.Val("doc_no"), ok = true }));
                 }
                 catch (Exception e)

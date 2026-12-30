@@ -92,9 +92,11 @@ public static class RentalImport
             Console.WriteLine($"Importing {Path.GetFileName(file)} as year {S(y)} (พ.ศ. {S(y + 543)})");
 
             var dataDir = Environment.GetEnvironmentVariable("DATA_DIR") is { Length: > 0 } dd ? dd : Path.Combine(FindAppRoot(), "data");
-            using var coreDb = new Db(Path.Combine(dataDir, "core.db"));
+            var server = DbServer.FromConfig(Environment.GetEnvironmentVariable("ConnectionStrings__Ap4"), dataDir);
+            server.Ready();
+            var coreDb = server.Open("core");
             coreDb.Migrate(CoreSchema.Migrations);
-            using var db = new Db(Path.Combine(dataDir, "modules", "rental.db"));
+            var db = server.Open("rental");
             db.Migrate(RentalModule.MigrationList);
             var customers = new Customers(coreDb);
             var svc = new RentalService(db, customers); // whole import runs in one transaction below (nested Tx joins it)
@@ -176,7 +178,7 @@ public static class RentalImport
             var t = FixThai(label);
             if (t == "") return null;
             var im = IdxRx.Match(t);
-            if (im.Success) { var n = double.Parse(im.Groups[1].Value, CultureInfo.InvariantCulture); var c = cars.FirstOrDefault(x => x.Val("sort") is long l && l == n); if (c is not null) return c; }
+            if (im.Success) { var n = double.Parse(im.Groups[1].Value, CultureInfo.InvariantCulture); var c = cars.FirstOrDefault(x => x.Dbl("sort") == n); if (c is not null) return c; }
             var p = PlateOf(t);
             if (p is { } pl)
             {

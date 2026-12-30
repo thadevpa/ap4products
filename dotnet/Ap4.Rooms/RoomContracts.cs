@@ -13,17 +13,17 @@ internal static class RoomContracts
 {
     public const string Migration = """
         CREATE TABLE contracts (
-          id INTEGER PRIMARY KEY,
-          contract_no TEXT NOT NULL DEFAULT '',
-          room_id INTEGER,
-          customer_id INTEGER,
-          rent_type TEXT NOT NULL DEFAULT 'รายเดือน',
-          start_date TEXT, end_date TEXT,           -- end_date: last day, renewals included
-          rent REAL, deposit REAL,
-          status TEXT NOT NULL DEFAULT 'draft',     -- draft | active | closed
-          data TEXT NOT NULL DEFAULT '{}',
-          created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+          id BIGINT IDENTITY(1,1) PRIMARY KEY,
+          contract_no NVARCHAR(MAX) NOT NULL DEFAULT '',
+          room_id BIGINT,
+          customer_id BIGINT,
+          rent_type NVARCHAR(MAX) NOT NULL DEFAULT 'รายเดือน',
+          start_date NVARCHAR(40), end_date NVARCHAR(40),           -- end_date: last day, renewals included
+          rent FLOAT, deposit FLOAT,
+          status NVARCHAR(20) NOT NULL DEFAULT 'draft',     -- draft | active | closed
+          data NVARCHAR(MAX) NOT NULL DEFAULT '{}',
+          created_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120)),
+          updated_at NVARCHAR(40) NOT NULL DEFAULT (CONVERT(CHAR(19), SYSUTCDATETIME(), 120))
         );
         CREATE INDEX contracts_room ON contracts(room_id);
         """;
@@ -205,12 +205,12 @@ internal static class RoomContracts
             return db.Tx(() =>
             {
                 var keys = row.Keys.ToList();
-                if (id > 0) db.Run($"UPDATE contracts SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = datetime('now') WHERE id = ?", [.. row.Values, (long)id]);
+                if (id > 0) db.Run($"UPDATE contracts SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = @utcnow WHERE id = ?", [.. row.Values, (long)id]);
                 else id = db.Run($"INSERT INTO contracts ({string.Join(",", keys)}) VALUES ({Db.Marks(keys.Count)})", [.. row.Values]).LastInsertRowid;
                 if (status == "active" && roomId is long rid) SyncRoom(rid, customerId, d, periods);
                 // closing the contract of the room's current tenant moves them out
                 if (status == "closed" && prev?.Str("status") == "active" && roomId is long rid2)
-                    db.Run("UPDATE rooms SET customer_id = NULL, move_out = ? WHERE id = ? AND customer_id IS ?", row["end_date"] ?? "", rid2, customerId);
+                    db.Run("UPDATE rooms SET customer_id = NULL, move_out = ? WHERE id = ? AND (customer_id = ? OR (customer_id IS NULL AND ? IS NULL))", row["end_date"] ?? "", rid2, customerId, customerId);
                 return Load(id);
             });
         }
@@ -221,7 +221,7 @@ internal static class RoomContracts
             var roomN = J.Number(req.Query("room_id"));
             var rows = req.Query("room_id") != "" && J.IsNum(roomN)
                 ? db.All("SELECT id FROM contracts WHERE room_id = ? ORDER BY id DESC", J.Num(roomN))
-                : db.All("SELECT id FROM contracts ORDER BY (status = 'active') DESC, id DESC");
+                : db.All("SELECT id FROM contracts ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, id DESC");
             return rows.Select(x =>
             {
                 var c = Load(x.Dbl("id"))!;
@@ -238,14 +238,14 @@ internal static class RoomContracts
         });
         r.Get("/defaults", _ =>
         {
-            var s = db.Get("SELECT value FROM settings WHERE key = ?", SettingKey);
+            var s = db.Get("SELECT value FROM settings WHERE [key] = ?", SettingKey);
             return s is null ? new JsonObject() : J.ParseObject(s.Str("value"));
         });
         r.Put("/defaults", req =>
         {
             var o = new JsonObject();
             foreach (var k in LessorKeys) if (J.Has(req.Body, k)) o[k] = req.Body[k]?.DeepClone();
-            db.Run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", SettingKey, o.ToJsonString(J.Options));
+            db.PutSetting(SettingKey, o.ToJsonString(J.Options));
             return o;
         });
         r.Get("/{id}", req =>

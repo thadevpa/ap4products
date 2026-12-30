@@ -27,7 +27,7 @@ public static class ArrearsNotice
             var name = cid is long id ? ctx.Core.Customers.Get(id)?.Str("name") ?? row.Str("renter_name") : row.Str("renter_name");
 
             // the renter's own contract for this car: rent due up to that day, less everything paid up to today
-            var ct = cid is null || row.LongN("car_id") is null ? null : db.All("SELECT * FROM contracts WHERE car_id = ? AND customer_id = ? AND status <> 'draft' ORDER BY status = 'active' DESC, id DESC",
+            var ct = cid is null || row.LongN("car_id") is null ? null : db.All("SELECT * FROM contracts WHERE car_id = ? AND customer_id = ? AND status <> 'draft' ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, id DESC",
                 row.Val("car_id"), cid).FirstOrDefault();
             if (ct is not null)
             {
@@ -66,7 +66,7 @@ public static class ArrearsNotice
             var amount = J.Round2(J.NumNoComma(J.Get(b, "amount")));
             if (!J.IsNum(amount) || amount <= 0) throw new Exception("ยอดค้างต้องมากกว่า 0");
             var note = J.Trim(J.Get(b, "note"));
-            var st = J.ParseObject(db.Get("SELECT value FROM settings WHERE key = 'receipt_settings'")?.Str("value"));
+            var st = J.ParseObject(db.Get("SELECT value FROM settings WHERE [key] = 'receipt_settings'")?.Str("value"));
             string S(string k) => J.Trim(J.Get(st, k));
             var msg = Line.DocMessage(new DocOptions
             {

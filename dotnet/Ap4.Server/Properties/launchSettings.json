@@ -1,12 +1,24 @@
 {
   "profiles": {
-    "Ap4.Server": {
+    "AP4_LIVE": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "login.html",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "BACKGROUND_JOBS": "false"
       },
-      "applicationUrl": "https://localhost:58548;http://localhost:58549"
+      "applicationUrl": "http://localhost:3000"
+    },
+    "AP4_DEV": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "launchUrl": "login.html",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__Ap4": "Server=(localdb)\\MSSQLLocalDB;Database=AP4_DEV;Integrated Security=true"
+      },
+      "applicationUrl": "http://localhost:3000"
     }
   }
 }

@@ -1,7 +1,7 @@
-// One business (กิจการ) that uses the system: its own databases, login, customers, LINE, AI key and module instances,
+// One business (กิจการ) that uses the system: its own database schemas, login, customers, LINE, AI key and module instances,
 // served by its own request pipeline. Nothing is shared between two businesses, so a module cannot mix up their data.
-//   owner (AP4 itself)  data/core.db, data/modules/*.db            Id 0
-//   subscriber          data/tenants/<id>/core.db, .../modules/*.db
+//   owner (AP4 itself)  schemas core, rental, rooms, gps       files in data/                Id 0
+//   subscriber          schemas t<id>_core, t<id>_rental ...   files in data/tenants/<id>/
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -21,11 +21,11 @@ public sealed class TenantHost
     /// <param name="allowed">May this business use the module right now? null = all modules.</param>
     /// <param name="publicPath">Prefix of links that work without login, e.g. /t/shop1 ("" for the owner).</param>
     /// <param name="mapExtra">More routes for this business only.</param>
-    public TenantHost(IServiceProvider services, long id, string dataDir, IEnumerable<Type> moduleTypes,
+    public TenantHost(IServiceProvider services, DbServer server, long id, string dataDir, IEnumerable<Type> moduleTypes,
         Func<string, bool>? allowed = null, string publicPath = "", Func<string>? defaultPublicUrl = null, Action<Microsoft.AspNetCore.Routing.IEndpointRouteBuilder, TenantHost>? mapExtra = null)
     {
         Id = id;
-        CoreDb = new Db(Path.Combine(dataDir, "core.db"));
+        CoreDb = server.Open("core", id);
         CoreDb.Migrate(CoreSchema.Migrations);
         Auth = new Auth(CoreDb, id == 0 ? "" : $"t{id}.");
         var core = new CoreServices
@@ -47,7 +47,7 @@ public sealed class TenantHost
                 core.Customers.Map(new ApiRouter(e, "/api/customers", Guards.Auth));
                 core.Line.Map(e);
                 core.Ai.Map(e);
-                Modules.Load(e, moduleTypes.OrderBy(t => t.FullName).Select(t => (IAppModule)Activator.CreateInstance(t)!), core, dataDir);
+                Modules.Load(e, moduleTypes.OrderBy(t => t.FullName).Select(t => (IAppModule)Activator.CreateInstance(t)!), core, dataDir, name => server.Open(name, id));
                 Modules.MapAdmin(e);
                 mapExtra?.Invoke(e, this);
             });

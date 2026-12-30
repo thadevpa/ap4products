@@ -1,4 +1,8 @@
 node_modules/
 data/
-/dotnet/Ap4.Core/bin
-/dotnet/Ap4.Core/obj
+/data-*/
+# .NET build output
+/dotnet/**/bin/
+/dotnet/**/obj/
+# Visual Studio cache
+.vs/

@@ -136,7 +136,7 @@ public sealed class Auth
                     username.Trim(), Scrypt.HashPassword(password), display != "" ? display : username, J.Str(req.Body["role"]) == "admin" ? "admin" : "user");
                 return PublicUser(_db.Get("SELECT * FROM users WHERE id = ?", res.LastInsertRowid));
             }
-            catch (Microsoft.Data.Sqlite.SqliteException) { throw new HttpError(400, "ชื่อผู้ใช้นี้มีอยู่แล้ว"); }
+            catch (Exception e) when (Db.IsDuplicate(e)) { throw new HttpError(400, "ชื่อผู้ใช้นี้มีอยู่แล้ว"); }
         });
         users.Put("/{id}", req =>
         {

@@ -28,8 +28,8 @@ public static class Contracts
     {
         var db = ctx.Db;
         var customers = ctx.Core.Customers;
-        JsonNode? GetSetting(string k) { var r = db.Get("SELECT value FROM settings WHERE key = ?", k); return r is null ? null : Js.Parse(r.Str("value")); }
-        void SetSetting(string k, JsonNode? v) => db.Run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", k, Js.Stringify(v));
+        JsonNode? GetSetting(string k) { var r = db.Get("SELECT value FROM settings WHERE [key] = ?", k); return r is null ? null : Js.Parse(r.Str("value")); }
+        void SetSetting(string k, JsonNode? v) => db.PutSetting(k, Js.Stringify(v));
 
         Row? Load(double id)
         {
@@ -84,7 +84,7 @@ public static class Contracts
             var keys = row.Keys.ToList();
             if (isUpdate)
             {
-                db.Run($"UPDATE contracts SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = datetime('now') WHERE id = ?", [.. keys.Select(k => row[k]), Js.Bind(id)]);
+                db.Run($"UPDATE contracts SET {string.Join(", ", keys.Select(k => $"{k} = ?"))}, updated_at = @utcnow WHERE id = ?", [.. keys.Select(k => row[k]), Js.Bind(id)]);
                 return Load(id);
             }
             var r = db.Run($"INSERT INTO contracts ({string.Join(",", keys)}) VALUES ({Db.Marks(keys.Count)})", [.. keys.Select(k => row[k])]);
@@ -93,8 +93,8 @@ public static class Contracts
 
         var r = ctx.Router.Sub("/contracts");
         r.Get("/", _ => db.All(@"SELECT c.id, c.contract_no, c.car_id, c.customer_id, c.start_date, c.end_date, c.rate, c.status, c.updated_at,
-      json_extract(c.data, '$.tenant_name') AS tenant_name, json_extract(c.data, '$.plate') AS plate, cars.name AS car_name,
-      CASE WHEN json_extract(c.data, '$.contract_kind') = 'rent' THEN 'rent' ELSE 'own' END AS kind
+      JSON_VALUE(c.data, '$.tenant_name') AS tenant_name, JSON_VALUE(c.data, '$.plate') AS plate, cars.name AS car_name,
+      CASE WHEN JSON_VALUE(c.data, '$.contract_kind') = 'rent' THEN 'rent' ELSE 'own' END AS kind
     FROM contracts c LEFT JOIN cars ON cars.id = c.car_id ORDER BY c.id DESC"));
         // outstanding rent: ?car_id= gives every contract of that car, otherwise the active contracts
         r.Get("/balances", req =>

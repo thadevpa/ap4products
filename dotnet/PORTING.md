@@ -2,13 +2,20 @@
 
 The frontend (`core/public`, `modules/<id>/public`) is unchanged and talks to the same API, so every
 endpoint must keep its **path, method, JSON shape (snake_case keys, same value types), Thai error
-messages and status codes** exactly as in the Node code. The SQLite files are shared with the old
-server, so **migrations are copied verbatim in the same order** (existing databases already have them).
+messages and status codes** exactly as in the Node code. Data lives in SQL Server
+(docs/SQLSERVER.md): one schema per module, `t<n>_<module>` for subscriber n. Migrations are T-SQL and append-only.
+
+## SQL rules
+- Write plain table names; `Db` adds the schema after FROM/JOIN/INTO/UPDATE/TABLE/REFERENCES. No alias as UPDATE target.
+- `?` params as before, plus `@utcnow` / `@localnow`. No `ON CONFLICT`: use `InsertIgnore`, `Upsert`, `PutSetting`.
+- Text columns get a binary (exact) collation in `Migrate`; write another COLLATE to override. `[key]` is a reserved word.
+- A line `GO` splits a migration into batches (needed before using a column that the same migration adds).
+- Deleted ids are never given out again (IDENTITY). Keep to SQL Server 2016 syntax.
 
 ## Building blocks (Ap4.Core — do not edit; ask if something is missing)
 - `Db` — `All(sql, args...)` -> `List<Row>`, `Get` -> `Row?`, `Run` -> `RunResult(Changes, LastInsertRowid)`,
   `Scalar`, `ScalarLong`, `Exec(multiSql)`, `Tx(() => ...)` (nested Tx joins the outer one; never `await` inside),
-  `Migrate(list)`, `Db.Marks(n)` -> `"?,?,?"`. Positional `?` params like node:sqlite. bool -> 1/0.
+  `Migrate(list)`, `Db.Marks(n)` -> `"?,?,?"`. Positional `?` params. bool -> 1/0.
 - `Row` (Dictionary<string, object?>): values are long / double / string / null. Helpers `Long`, `LongN`,
   `Dbl`, `DblN`, `Str` (= `String(v ?? '')`), `Truthy`, `With(k, v)`, `Clone()`. Serialised to JSON as-is.
 - `J` — JS semantics: `Str`, `Trim`, `Number` (NaN possible), `NumOr0` (`Number(x) || 0`), `NumNoComma`,

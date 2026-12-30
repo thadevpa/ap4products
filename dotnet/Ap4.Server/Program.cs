@@ -2,10 +2,14 @@
 //
 //   Ap4.Server.exe                                  run the server (PORT, default 3000)
 //   Ap4.Server.exe import-rental <file.xlsx> [--force]   import the rental Excel workbook
+//   Ap4.Server.exe migrate-sqlite [--source <data folder>] [--check] [--replace]   move the former SQLite files into SQL Server
 //
 // Settings (environment variables or appsettings.json):
 //   PORT      port to listen on (default 3000, all network interfaces)
-//   DATA_DIR  folder with core.db, modules/*.db, platform.db and tenants/ (default: "data" in the app folder)
+//   DATA_DIR  folder with sqlserver.json (login of the SQL Server) and uploaded pictures (default: "data" in the app folder)
+//   ConnectionStrings:Ap4   SQL Server connection string, instead of sqlserver.json
+//   BACKGROUND_JOBS=false   debugging on the database of the live site (launch profile "AP4_LIVE"): no bill and GPS jobs,
+//             the live site already runs them, and a missing database is not created
 //   AP4_ROOT  folder that contains core/public and modules/*/public (found automatically)
 // Can run as a Windows service (sc.exe create ...), see docs/DEPLOY.md.
 using System.Globalization;
@@ -17,6 +21,7 @@ CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
+try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { /* not a console */ }
 var appRoot = FindAppRoot();
 
 // all IAppModule implementations in Ap4.*.dll next to the app
@@ -27,8 +32,16 @@ var moduleTypes = Directory.GetFiles(AppContext.BaseDirectory, "Ap4.*.dll")
     .Where(t => typeof(IAppModule).IsAssignableFrom(t) && t is { IsAbstract: false, IsInterface: false })
     .ToList();
 
-if (args.Length > 0 && args[0] == "import-rental")
+if (args.Length > 0 && args[0] is "import-rental" or "migrate-sqlite")
 {
+    // the same settings as the web server
+    var cfg = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.json", true).AddEnvironmentVariables().Build();
+    var data = Path.GetFullPath(cfg["DATA_DIR"] is { Length: > 0 } dd ? dd : Path.Combine(appRoot, "data"));
+    if (args[0] == "migrate-sqlite")
+        try { return SqliteImport.Run(DbServer.FromConfig(cfg.GetConnectionString("Ap4"), data), data, [.. moduleTypes.Select(m => (IAppModule)Activator.CreateInstance(m)!)], args); }
+        catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+    Environment.SetEnvironmentVariable("DATA_DIR", data);
+    Environment.SetEnvironmentVariable("ConnectionStrings__Ap4", cfg.GetConnectionString("Ap4"));
     var t = moduleTypes.Select(m => m.Assembly.GetType("Ap4.Rental.RentalImport")).FirstOrDefault(x => x is not null)
         ?? throw new Exception("rental module not found");
     var run = t.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!;
@@ -45,8 +58,18 @@ var dataDir = Path.GetFullPath(builder.Configuration["DATA_DIR"] is { Length: > 
 
 var app = builder.Build();
 
-// the owner's business and every subscriber, each with its own databases and routes
-var platform = new Platform(app.Services, dataDir, moduleTypes);
+// the owner's business and every subscriber, each with its own database schemas and routes
+DbServer server;
+BackgroundJobs.Enabled = !string.Equals(app.Configuration["BACKGROUND_JOBS"], "false", StringComparison.OrdinalIgnoreCase);
+try
+{
+    server = DbServer.FromConfig(app.Configuration.GetConnectionString("Ap4"), dataDir);
+    server.Ready(create: BackgroundJobs.Enabled);
+    // when debugging, old .db files next to the settings do not matter as long as the database has users
+    SqliteImport.StopIfNotMoved(server, dataDir, needMark: !app.Environment.IsDevelopment());
+}
+catch (Exception e) { Console.Error.WriteLine($"\n{e.Message}\n"); throw; }
+var platform = new Platform(app.Services, server, dataDir, moduleTypes);
 
 // unexpected errors -> 500 JSON (handled errors in routes are already 400 JSON)
 app.Use(async (http, next) =>
@@ -85,7 +108,7 @@ foreach (var mod in platform.Owner.Modules.All)
         app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(dir), RequestPath = $"/m/{mod.Id}", OnPrepareResponse = ModuleHost.NoCache });
 app.Run(platform.Serve);
 
-app.Lifetime.ApplicationStarted.Register(() => Console.WriteLine($"AP4 running at http://localhost:{port} (data: {dataDir})"));
+app.Lifetime.ApplicationStarted.Register(() => Console.WriteLine($"AP4 running at http://localhost:{port} (SQL Server: {server.Server} / {server.Database}, files: {dataDir}){(BackgroundJobs.Enabled ? "" : " background jobs off")}"));
 app.Run();
 return 0;
 

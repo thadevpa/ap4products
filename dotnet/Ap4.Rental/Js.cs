@@ -29,7 +29,7 @@ internal static class Js
         catch (JsonException e) { throw new Exception(e.Message); }
     }
 
-    /// <summary>A JS number bound as an SQLite parameter: NaN -> NULL (what SQLite does with NaN), whole -> integer.</summary>
+    /// <summary>A JS number bound as an SQL parameter: NaN -> NULL, whole -> integer.</summary>
     public static object? Bind(double d) => double.IsNaN(d) ? null : J.Num(d);
 
     /// <summary>A JS number in a JSON response: NaN/Infinity -> null (JSON.stringify), whole -> integer.</summary>
