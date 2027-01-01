@@ -57,8 +57,11 @@ export function progressHtml(b) {
   return b.days_left != null ? `เหลือ ${b.days_left} วัน` : '';
 }
 
+// days that are not charged, e.g. "ฟ 2 · ศ 1"
+export const skippedText = b => ['ฟ', 'ศ', '-'].filter(k => b.skipped?.[k]).map(k => `${k} ${b.skipped[k]}`).join(' · ');
+
 export function balanceDetail(b) {
   if (!b || b.missing) return '';
-  return `คิดค่าเช่า ${b.charged_days} วัน${b.free_days ? ` (ไม่คิด ${b.free_days} วันที่ใส่ - ศ ฟ)` : ''} × ${money(b.rate)} = ${money(b.due)} · จ่ายแล้ว ${money(b.paid)}`
+  return `คิดค่าเช่า ${b.charged_days} วัน${b.free_days ? ` (ข้าม ${b.free_days} วัน: ${skippedText(b)})` : ''} × ${money(b.rate)} = ${money(b.due)} · จ่ายแล้ว ${money(b.paid)}`
     + (b.last_paid_date ? ` · จ่ายล่าสุด ${b.last_paid_date.split('-').reverse().join('/')}` : '');
 }

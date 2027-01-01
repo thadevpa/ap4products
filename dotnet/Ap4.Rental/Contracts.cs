@@ -109,7 +109,7 @@ public static class Contracts
             return rows.Select(row =>
             {
                 var data = Js.Parse(J.Truthy(row.Val("data")) ? row.Str("data") : "{}") as JsonObject ?? new JsonObject();
-                var b = ContractBalance.Compute(db, row.Clone().With("data", data), today);
+                var b = ContractBalance.Compute(db, row.Clone().With("data", data), today, req.Query("months") == "1");
                 return new JsonObject
                 {
                     ["id"] = row.Long("id"), ["contract_no"] = row.Str("contract_no"), ["status"] = row.Str("status"),

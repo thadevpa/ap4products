@@ -392,6 +392,19 @@ document.getElementById('templateBtn').onclick = async e => {
   } catch (err) { toast(err.message, true); }
   finally { btn.disabled = false; }
 };
+// every car in use, in all 12 months of the year on screen
+document.getElementById('yearCarsBtn').onclick = async e => {
+  const btn = e.currentTarget, cars = data.cars.filter(c => c.active);
+  if (!confirm(`เพิ่มรถที่ใช้งาน ${cars.length} คัน ในตารางรายได้และรายจ่าย ทุกเดือนของปี ${be(year)}?\n\n${cars.map((c, i) => `${i + 1}. ${c.name}`).join('\n')}\n\nรถที่มีในเดือนนั้นแล้วจะข้ามไป ข้อมูลเดิมไม่เปลี่ยน`)) return;
+  btn.disabled = true;
+  try {
+    await queue; // finish pending saves first
+    const r = await api(`${API}/year/${year}/cars`, { method: 'POST', body: {} });
+    toast(r.income || r.expense ? `เติมรถ ${r.cars} คัน ปี ${be(year)} แล้ว: รายได้ ${r.income} แถว รายจ่าย ${r.expense} แถว` : `ปี ${be(year)} มีรถครบทุกเดือนแล้ว`);
+    await load();
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; }
+};
 document.getElementById('copyBtn').onclick = async () => {
   try {
     const r = await api(`${API}/month/${year}/${month}/copy-previous`, { method: 'POST', body: {} });

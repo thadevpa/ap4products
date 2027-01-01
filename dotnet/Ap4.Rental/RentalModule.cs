@@ -289,6 +289,12 @@ public sealed class RentalModule : IAppModule
         r.Delete("/cars/{id}", req => svc.DeleteCar(req.ParamNum("id")));
 
         r.Get("/month/{year}/{month}", req => { var (y, m) = Ym(req); return svc.GetMonth(y, m); });
+        r.Post("/year/{year}/cars", req =>
+        {
+            var y = req.ParamNum("year");
+            if (!J.IsNum(y) || y != Math.Floor(y) || y < 2000 || y > 2100) throw new Exception("ปีไม่ถูกต้อง");
+            return svc.AddCarsToYear(y);
+        });
         r.Post("/month/{year}/{month}/template", req => { var (y, m) = Ym(req); return svc.AddTemplate(y, m); });
         r.Post("/month/{year}/{month}/copy-previous", req => { var (y, m) = Ym(req); return svc.CopyFromPrevious(y, m); });
         r.Post("/month/{year}/{month}/{kind}", req =>

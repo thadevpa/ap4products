@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="rental.css">
 <style>
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 12px; }
   .kpi { background: var(--card, #fff); border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px 14px; }
   .kpi .l { font-size: 12px; color: var(--muted, #6b7280); }
   .kpi .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
@@ -18,6 +18,10 @@
   tr.sev2 td:first-child { box-shadow: inset 4px 0 0 #f59e0b; }
   tr.sev3 td:first-child { box-shadow: inset 4px 0 0 var(--expense); }
   tfoot td { font-weight: 700; border-top: 2px solid var(--line, #e5e7eb); }
+  .views { display: inline-flex; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; overflow: hidden; } .views button { border: 0; border-radius: 0; } .views button.on { background: var(--accent); color: #fff; }
+  #byMonth .d { font-size: 12px; font-weight: 400; color: var(--muted, #6b7280); }
+  #byMonth td.zero { color: var(--muted, #6b7280); } #byMonth td.left { color: var(--expense); font-weight: 600; } #byMonth tfoot tr:not(:first-child) td { font-weight: 400; border-top: 1px solid var(--line, #e5e7eb); }
+  #byMonth th:first-child, #byMonth td:first-child { position: sticky; left: 0; background: var(--card, #fff); }
   .print-head { display: none; }
   @media (max-width: 800px) { .kpis { grid-template-columns: 1fr 1fr; } }
   @media print {
@@ -40,12 +44,14 @@
 
   <div class="kpis">
     <div class="kpi"><div class="l">ยอดค้างรวม</div><div class="v bad" id="kTotal">-</div></div>
+    <div class="kpi"><div class="l" id="kMonthL">ค้างของเดือนนี้</div><div class="v bad" id="kMonth">-</div><div class="l" id="kMonthD"></div></div>
     <div class="kpi"><div class="l">สัญญาที่ค้าง</div><div class="v" id="kCount">-</div></div>
     <div class="kpi"><div class="l">ค้างเกิน 7 วัน</div><div class="v bad" id="kLate">-</div></div>
     <div class="kpi"><div class="l">จ่ายล่วงหน้ารวม</div><div class="v" id="kAhead">-</div></div>
   </div>
 
   <div class="filters">
+    <span class="views" role="group" aria-label="มุมมอง"><button id="vAll" class="on">รวมทั้งหมด</button><button id="vMonth">แยกรายเดือน</button></span>
     <input type="search" id="q" placeholder="ค้นหา ผู้เช่า / รถ / เลขสัญญา / เบอร์โทร">
     <select id="fKind"><option value="">ทุกประเภทสัญญา</option><option value="rent">เช่าปกติ</option><option value="own">เช่าได้รถ</option></select>
     <select id="fShow">
@@ -57,22 +63,24 @@
     <span class="bal-note">แถบซ้ายสีส้ม = ค้าง 4–7 วัน · สีแดง = ค้างเกิน 7 วัน</span>
   </div>
 
-  <div class="card" style="padding:0;overflow:auto">
+  <div class="card" id="monthCard" style="padding:0;overflow:auto" hidden><table class="list" id="byMonth"></table></div>
+  <p class="bal-note" id="monthNote" hidden>ยอดในแต่ละเดือน = ค่าเช่าของเดือนนั้นที่ยังไม่ได้จ่าย โดยนำเงินที่รับมาทั้งหมดไปหักค่าเช่าเดือนเก่าสุดก่อน เช่น จ่ายในเดือนมกราคมแต่ยังค้างธันวาคม จะหักของธันวาคมก่อน · จำนวนวัน = ยอดค้าง ÷ ค่าเช่าต่อวัน (เศษของวันนับเป็น 1 วัน) · "รับเงินในเดือน" นับตามวันที่ที่บันทึกยอด</p>
+  <div class="card" id="allCard" style="padding:0;overflow:auto">
     <table class="list">
       <thead><tr>
         <th>รถ</th><th>ผู้เช่า</th><th>โทร</th><th>ประเภท</th><th>สถานะ</th>
-        <th class="n">ค่าเช่า/วัน</th><th class="n">ต้องชำระถึงวันนี้</th><th class="n">ชำระแล้ว</th><th class="n">ค้าง</th><th class="n">≈ วัน</th>
+        <th class="n">ค่าเช่า/วัน</th><th class="n" title="วันที่ไม่คิดค่าเช่า: ฟ = ฟรี · ศ = จอดศูนย์ · - = ไม่มีเช่า">วันที่ข้าม</th><th class="n">ต้องชำระถึงวันนี้</th><th class="n">ชำระแล้ว</th><th class="n">ค้าง</th><th class="n">≈ วัน</th>
         <th>จ่ายล่าสุด</th><th>สัญญา</th><th class="no-print"></th>
       </tr></thead>
-      <tbody id="rows"><tr><td colspan="13" class="muted">กำลังโหลด…</td></tr></tbody>
+      <tbody id="rows"><tr><td colspan="14" class="muted">กำลังโหลด…</td></tr></tbody>
       <tfoot id="foot"></tfoot>
     </table>
   </div>
-  <p class="bal-note">คิดจากสัญญาเช่า (ค่าเช่าต่อวัน × จำนวนวันตั้งแต่วันเริ่มเช่าถึงวันนี้ ไม่นับวันที่ใส่ - ศ ฟ) เทียบกับเงินที่บันทึกในหน้าบันทึกรายเดือนของรถคันนั้น · สัญญาที่ยกเลิกหยุดคิดหลังวันที่ยกเลิก</p>
+  <p class="bal-note">คิดจากสัญญาเช่า (ค่าเช่าต่อวัน × จำนวนวันตั้งแต่วันเริ่มเช่าถึงวันนี้ ไม่นับวันที่ใส่ <b>ฟ</b> ฟรี, <b>ศ</b> จอดศูนย์ และ <b>-</b> ไม่มีเช่า) เทียบกับเงินที่บันทึกในหน้าบันทึกรายเดือนของรถคันนั้น · สัญญาที่ยกเลิกหยุดคิดหลังวันที่ยกเลิก</p>
 </main>
 <script type="module">
 import { mountShell, api, esc } from '/shell.js';
-import { money, CONTRACT_KINDS, progressHtml, balanceDetail } from './common.js';
+import { money, MONTHS, be, CONTRACT_KINDS, progressHtml, balanceDetail, skippedText } from './common.js';
 await mountShell({ title: 'สรุปค้างค่าเช่า' });
 const $ = s => document.getElementById(s);
 const STATUS = { active: 'มีผล', closed: 'สิ้นสุด', cancelled: 'ยกเลิก' };
@@ -82,7 +90,7 @@ const asOf = today.toLocaleDateString('th-TH', { dateStyle: 'long' });
 $('asOf').textContent = `ณ วันที่ ${asOf}`;
 $('printHead').innerHTML = `<b>สรุปค้างค่าเช่ารถ</b> ณ วันที่ ${esc(asOf)}`;
 
-const raw = await api('/api/m/rental/contracts/balances?all=1');
+const raw = await api('/api/m/rental/contracts/balances?all=1&months=1');
 const all = raw.filter(c => c.balance && !c.balance.missing);
 const missing = raw.length - all.length;
 const daysSince = iso => (iso ? Math.floor((today - new Date(iso + 'T00:00:00')) / 864e5) : null);
@@ -96,7 +104,33 @@ const late = owing.filter(c => c.balance.outstanding_days > 7);
 $('kLate').textContent = `${late.length} สัญญา · ${money(late.reduce((s, c) => s + c.balance.outstanding, 0))}`;
 $('kAhead').textContent = money(all.filter(c => c.balance.outstanding < 0).reduce((s, c) => s - c.balance.outstanding, 0)) + ' บาท';
 
-let shown = [];
+const nowKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+const thisMonth = owing.map(c => c.balance.months.find(m => m.month === nowKey)).filter(m => m?.left > 0);
+$('kMonthL').textContent = `ค้างของเดือนนี้ (${MONTHS[today.getMonth()]} ${String(be(today.getFullYear())).slice(-2)})`;
+$('kMonth').textContent = money(thisMonth.reduce((s, m) => s + m.left, 0)) + ' บาท';
+$('kMonthD').textContent = `${thisMonth.length} สัญญา · รวม ${thisMonth.reduce((s, m) => s + m.days, 0)} วัน`;
+
+let shown = [], view = location.hash === '#month' ? 'month' : 'all';
+const monthName = k => (k === 'old' ? 'ก่อนหน้า' : `${MONTHS[Number(k.slice(5)) - 1]} ${String(be(Number(k.slice(0, 4)))).slice(-2)}`);
+// the months of the shown contracts, oldest first: at most 12, earlier ones added up in 'old'
+function monthTable() {
+  const keys = [...new Set(shown.flatMap(c => c.balance.months.map(m => m.month)))].sort();
+  const last = keys.slice(-12), cols = keys.length > 12 ? ['old', ...last] : last;
+  const of = (c, col, f) => Math.round(c.balance.months.filter(m => (col === 'old' ? m.month < last[0] : m.month === col)).reduce((s, m) => s + m[f], 0) * 100) / 100;
+  const total = (col, f) => shown.reduce((s, c) => s + of(c, col, f), 0);
+  return { cols, of, total };
+}
+function renderMonths() {
+  const { cols, of, total } = monthTable();
+  const days = n => `<div class="d">${n} วัน</div>`;
+  const row = (label, f, cls = '', d = null) => `<tr><td colspan="2">${label}</td>${cols.map(k => `<td class="n ${cls}">${money(total(k, f))}${d ? days(total(k, d)) : ''}</td>`).join('')}<td class="n ${cls}">${money(cols.reduce((s, k) => s + total(k, f), 0))}${d ? days(cols.reduce((s, k) => s + total(k, d), 0)) : ''}</td></tr>`;
+  $('byMonth').innerHTML = `<thead><tr><th>รถ</th><th>ผู้เช่า</th>${cols.map(k => `<th class="n">${monthName(k)}</th>`).join('')}<th class="n">ค้างรวม</th></tr></thead>
+    <tbody>${shown.map(c => `<tr><td class="nw">${c.car_id ? `<a href="car.html?id=${c.car_id}">${esc(c.car_name || '')}</a>` : '-'}</td><td class="nw"><a href="contract.html?id=${c.id}">${esc(c.tenant_name || '-')}</a></td>${cols.map(k => {
+      const left = of(c, k, 'left'), due = of(c, k, 'due'), paid = of(c, k, 'paid');
+      return `<td class="n ${left > 0 ? 'left' : 'zero'}" title="ค่าเช่า ${money(due)} · รับเงินในเดือน ${money(paid)}">${left > 0 ? money(left) + days(of(c, k, 'days')) : due > 0 ? '✓' : ''}</td>`;
+    }).join('')}<td class="n left">${c.balance.outstanding > 0 ? money(c.balance.outstanding) + days(cols.reduce((s, k) => s + of(c, k, 'days'), 0)) : '0'}</td></tr>`).join('') || `<tr><td colspan="${cols.length + 3}" class="muted">ไม่มีรายการ</td></tr>`}</tbody>
+    ${shown.length ? `<tfoot>${row(`รวมค้างของเดือน (${shown.length} สัญญา)`, 'left', 'left', 'days')}${row('ค่าเช่าของเดือน', 'due')}${row('รับเงินในเดือน', 'paid')}</tfoot>` : ''}`;
+}
 function render() {
   const q = $('q').value.trim().toLowerCase(), kind = $('fKind').value, show = $('fShow').value, ended = $('fEnded').checked;
   shown = all.filter(c => {
@@ -111,6 +145,9 @@ function render() {
     return true;
   }).sort((a, b) => b.balance.outstanding - a.balance.outstanding);
 
+  renderMonths();
+  $('monthCard').hidden = $('monthNote').hidden = view !== 'month'; $('allCard').hidden = view === 'month';
+  $('vAll').classList.toggle('on', view === 'all'); $('vMonth').classList.toggle('on', view === 'month');
   $('rows').innerHTML = shown.map(c => {
     const b = c.balance, since = daysSince(b.last_paid_date);
     return `<tr class="sev${sev(b)}" title="${esc(balanceDetail(b))}">
@@ -119,28 +156,35 @@ function render() {
       <td class="nw">${c.tenant_phone ? `<a href="tel:${esc(c.tenant_phone)}">${esc(c.tenant_phone)}</a>` : ''}</td>
       <td>${CONTRACT_KINDS[b.kind] || ''}</td>
       <td>${esc(STATUS[c.status] || c.status)}<div>${progressHtml(b)}</div></td>
-      <td class="n">${money(b.rate)}</td><td class="n">${money(b.due)}</td><td class="n">${money(b.paid)}</td>
+      <td class="n">${money(b.rate)}</td><td class="n">${skippedText(b)}</td><td class="n">${money(b.due)}</td><td class="n">${money(b.paid)}</td>
       <td class="n">${b.outstanding > 0 ? `<b style="color:var(--expense)">${money(b.outstanding)}</b>` : b.outstanding < 0 ? `<span style="color:var(--income)">+${money(-b.outstanding)}</span>` : '0'}</td>
       <td class="n">${b.outstanding > 0 ? b.outstanding_days : ''}</td>
       <td style="white-space:nowrap">${thd(b.last_paid_date)}${since != null ? `<div class="bal-note">${since} วันก่อน</div>` : '<div class="bal-note">ยังไม่เคยจ่าย</div>'}</td>
       <td>${esc(c.contract_no || '#' + c.id)}</td>
       <td class="no-print"><a href="contract.html?id=${c.id}"><button class="small">เปิดสัญญา</button></a></td></tr>`;
-  }).join('') || '<tr><td colspan="13" class="muted">ไม่มีรายการ</td></tr>';
+  }).join('') || '<tr><td colspan="14" class="muted">ไม่มีรายการ</td></tr>';
 
   const sum = k => shown.reduce((s, c) => s + c.balance[k], 0);
   const out = shown.reduce((s, c) => s + Math.max(0, c.balance.outstanding), 0);
-  $('foot').innerHTML = shown.length ? `<tr><td colspan="6">รวม ${shown.length} สัญญา</td>
+  $('foot').innerHTML = shown.length ? `<tr><td colspan="5">รวม ${shown.length} สัญญา</td><td></td><td class="n">${shown.reduce((s, c) => s + c.balance.free_days, 0)}</td>
     <td class="n">${money(sum('due'))}</td><td class="n">${money(sum('paid'))}</td><td class="n" style="color:var(--expense)">${money(out)}</td><td colspan="4"></td></tr>` : '';
-  if (missing) $('foot').innerHTML += `<tr><td colspan="13" class="bal-note" style="font-weight:400">มี ${missing} สัญญาที่ข้อมูลไม่ครบ (รถ / วันเริ่มเช่า / ค่าเช่าต่อวัน) จึงคำนวณยอดค้างไม่ได้ — ดูที่หน้าสัญญาเช่า</td></tr>`;
+  if (missing) $('foot').innerHTML += `<tr><td colspan="14" class="bal-note" style="font-weight:400">มี ${missing} สัญญาที่ข้อมูลไม่ครบ (รถ / วันเริ่มเช่า / ค่าเช่าต่อวัน) จึงคำนวณยอดค้างไม่ได้ — ดูที่หน้าสัญญาเช่า</td></tr>`;
 }
+for (const [id, v] of [['vAll', 'all'], ['vMonth', 'month']]) $(id).onclick = () => { view = v; history.replaceState(null, '', v === 'month' ? '#month' : location.pathname + location.search); render(); };
 ['q', 'fKind', 'fShow', 'fEnded'].forEach(id => $(id).addEventListener('input', render));
 render();
 
 $('csvBtn').onclick = () => {
-  const head = ['รถ', 'ผู้เช่า', 'โทร', 'ประเภท', 'สถานะ', 'ค่าเช่า/วัน', 'ต้องชำระถึงวันนี้', 'ชำระแล้ว', 'ค้าง', 'ค้าง(วัน)', 'จ่ายล่าสุด', 'เลขสัญญา'];
-  const rows = shown.map(c => { const b = c.balance; return [c.car_name, c.tenant_name, c.tenant_phone, CONTRACT_KINDS[b.kind], STATUS[c.status] || c.status, b.rate, b.due, b.paid, b.outstanding, b.outstanding > 0 ? b.outstanding_days : '', b.last_paid_date || '', c.contract_no]; });
+  let head = ['รถ', 'ผู้เช่า', 'โทร', 'ประเภท', 'สถานะ', 'ค่าเช่า/วัน', 'วันที่ข้าม', 'ต้องชำระถึงวันนี้', 'ชำระแล้ว', 'ค้าง', 'ค้าง(วัน)', 'จ่ายล่าสุด', 'เลขสัญญา'];
+  let rows = shown.map(c => { const b = c.balance; return [c.car_name, c.tenant_name, c.tenant_phone, CONTRACT_KINDS[b.kind], STATUS[c.status] || c.status, b.rate, skippedText(b), b.due, b.paid, b.outstanding, b.outstanding > 0 ? b.outstanding_days : '', b.last_paid_date || '', c.contract_no]; });
+  if (view === 'month') {
+    const { cols, of, total } = monthTable();
+    head = ['รถ', 'ผู้เช่า', 'เลขสัญญา', ...cols.flatMap(k => [`ค้าง ${monthName(k)} (บาท)`, `ค้าง ${monthName(k)} (วัน)`]), 'ค้างรวม (บาท)', 'ค้างรวม (วัน)'];
+    rows = shown.map(c => [c.car_name, c.tenant_name, c.contract_no, ...cols.flatMap(k => [of(c, k, 'left'), of(c, k, 'days')]), Math.max(0, c.balance.outstanding), cols.reduce((s, k) => s + of(c, k, 'days'), 0)]);
+    rows.push(['รวม', '', '', ...cols.flatMap(k => [total(k, 'left'), total(k, 'days')]), ...['left', 'days'].map(f => cols.reduce((s, k) => s + total(k, f), 0))]);
+  }
   const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })), download: `ค้างค่าเช่า-${new Date().toISOString().slice(0, 10)}.csv` });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })), download: `ค้างค่าเช่า${view === 'month' ? 'รายเดือน' : ''}-${new Date().toISOString().slice(0, 10)}.csv` });
   a.click(); URL.revokeObjectURL(a.href);
 };
 </script>

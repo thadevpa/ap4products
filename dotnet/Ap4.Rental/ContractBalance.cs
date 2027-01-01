@@ -3,16 +3,26 @@
 //                    in data.renewals [{start_date?, days, rate?, note?}] (start defaults to the day after the previous period)
 //   own  (เช่าได้รถ): rent is due each day from start_date; once `own_total` (default rate x days) is paid, the car is the tenant's
 // Payments are the amounts in the income rows of the contract's car between start_date and today; when some of those
-// rows belong to the contract's tenant, only theirs count. Days marked - ศ ฟ ฟรี are not charged.
+// rows belong to the contract's tenant, only theirs count. Days marked - (not rented), ศ (at the garage) or ฟ (free) are not
+// charged, also when ศ / ฟ is on a row of the car without a customer.
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Ap4.Core;
 
 namespace Ap4.Rental;
 
 public static class ContractBalance
 {
-    static readonly HashSet<string> FreeMarks = ["-", "ศ", "ฟ", "ฟรี"];
+    /// <summary>Why a marked day is not charged: "ฟ" free, "ศ" at the garage, "-" not rented; null = charged.
+    /// Also as written out: ฟ. ฟรี ฟ(ฟรี) ศ. ศูนย์ จอดศูนย์ เข้าศูนย์ ...; not text that starts with an amount (500ฟ).</summary>
+    public static string? FreeMark(string mark)
+    {
+        var t = Regex.Replace(mark, @"[\s.()*]", "");
+        if (t is "-" or "–" or "—") return "-";
+        if (t == "" || char.IsDigit(t[0])) return null;
+        return t == "ฟ" || t.Contains("ฟรี") ? "ฟ" : t == "ศ" || t.Contains("ศูนย์") ? "ศ" : null;
+    }
 
     static DateOnly? Date(object? v) => DateOnly.TryParseExact(J.Str(v), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
     static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -51,7 +61,10 @@ public static class ContractBalance
     public static string KindOf(JsonObject d) => J.Str(J.Get(d, "contract_kind")) == "rent" ? "rent" : "own";
 
     /// <summary>contract row with "data" already parsed into a JsonObject</summary>
-    public static JsonObject Compute(Db db, Row c, DateOnly today)
+    /// <param name="byMonth">adds "months" [{ month: "yyyy-MM", due, paid, left, days }]: rent of the month, money received in the month, and
+    /// what is still owed of its rent when all payments settle the oldest rent first (the "left" amounts add up to "outstanding"),
+    /// also as days of rent</param>
+    public static JsonObject Compute(Db db, Row c, DateOnly today, bool byMonth = false)
     {
         var d = c.Val("data") as JsonObject ?? new JsonObject();
         var kind = KindOf(d);
@@ -82,30 +95,59 @@ public static class ContractBalance
             WHERE r.car_id = ? AND (r.year * 100 + r.month) BETWEEN ? AND ?",
             carId, start.Value.Year * 100 + start.Value.Month, today.Year * 100 + today.Month);
         var tenant = c.LongN("customer_id");
-        if (tenant is not null && cells.Any(x => x.LongN("customer_id") == tenant)) cells = cells.Where(x => x.LongN("customer_id") == tenant).ToList();
+        var unnamed = new List<Row>();
+        if (tenant is not null && cells.Any(x => x.LongN("customer_id") == tenant)) 
+        {
+            unnamed = cells.Where(x => x.LongN("customer_id") is null).ToList();
+            cells = cells.Where(x => x.LongN("customer_id") == tenant).ToList();
+        }
         double paid = 0; string? lastPaid = null;
-        var freeDays = new HashSet<DateOnly>();
+        var months = new SortedDictionary<int, (double Due, double Paid, int Days)>(); // year * 12 + month - 1
+        void Add(DateOnly d, double dueOf, double paidOf) { var k = d.Year * 12 + d.Month - 1; var m = months.GetValueOrDefault(k); months[k] = (m.Due + dueOf, m.Paid + paidOf, m.Days + (dueOf > 0 ? 1 : 0)); }
+        var freeDays = new Dictionary<DateOnly, string>();
+        var paidDays = new HashSet<DateOnly>();
+        static DateOnly? DayOf(Row x) { try { return new DateOnly((int)x.Long("year"), (int)x.Long("month"), (int)x.Long("day")); } catch { return null; } }
         foreach (var x in cells)
         {
-            DateOnly day;
-            try { day = new DateOnly((int)x.Long("year"), (int)x.Long("month"), (int)x.Long("day")); } catch { continue; }
+            if (DayOf(x) is not DateOnly day) continue;
             if (day < start.Value || day > today) continue;
-            if (x.DblN("amount") is double a) { paid += a; var iso = Iso(day); if (lastPaid is null || string.CompareOrdinal(iso, lastPaid) > 0) lastPaid = iso; }
-            else if (FreeMarks.Contains(J.Str(x.Val("mark")).Trim())) freeDays.Add(day);
+            if (x.DblN("amount") is double a) { paid += a; Add(day, 0, a); paidDays.Add(day); var iso = Iso(day); if (lastPaid is null || string.CompareOrdinal(iso, lastPaid) > 0) lastPaid = iso; }
+            else if (FreeMark(x.Str("mark")) is { } why) freeDays.TryAdd(day, why);
         }
+        foreach (var x in unnamed)
+            if (x.Val("amount") is null && DayOf(x) is DateOnly day && !paidDays.Contains(day) && FreeMark(x.Str("mark")) is { } why && why != "-") freeDays.TryAdd(day, why);
         double due = 0; long elapsed = 0, free = 0;
+        var skipped = new JsonObject { ["ฟ"] = 0, ["ศ"] = 0, ["-"] = 0 };
         foreach (var p in periods)
         {
             var pe = p.End is DateOnly e && e < upto ? e : upto;
             if (pe < p.Start) continue;
             var days = pe.DayNumber - p.Start.DayNumber + 1;
-            var f = freeDays.Count(x => x >= p.Start && x <= pe);
+            var inPeriod = freeDays.Where(x => x.Key >= p.Start && x.Key <= pe).ToList();
+            foreach (var g in inPeriod.GroupBy(x => x.Value)) skipped[g.Key] = (int)skipped[g.Key]! + g.Count();
+            var f = inPeriod.Count;
             elapsed += days; free += f;
             due += p.Rate * (days - f);
+            if (byMonth) for (var x = p.Start; x <= pe; x = x.AddDays(1)) Add(x, freeDays.ContainsKey(x) ? 0 : p.Rate, 0);
         }
         var charged = Math.Max(0, elapsed - free);
         due = J.Round2(due);
         var outstanding = J.Round2(due - paid);
+        if (byMonth)
+        {
+            var list = new JsonArray();
+            var rest = paid;
+            foreach (var (k, m) in months)
+            {
+                var covered = Math.Min(rest, m.Due);
+                rest -= covered;
+                var left = J.Round2(m.Due - covered);
+                // started days count; the small margin keeps rounding from adding one
+                var days = left > 0 ? (long)Math.Ceiling(left / (m.Due / m.Days) - 1e-6) : 0;
+                list.Add(new JsonObject { ["month"] = $"{k / 12:0000}-{k % 12 + 1:00}", ["due"] = Nv(J.Round2(m.Due)), ["paid"] = Nv(J.Round2(m.Paid)), ["left"] = Nv(left), ["days"] = days });
+            }
+            o["months"] = list;
+        }
         o["rate"] = Nv(rate);
         o["start_date"] = Iso(start.Value);
         o["last_date"] = last is DateOnly ld ? Iso(ld) : null;
@@ -113,6 +155,7 @@ public static class ContractBalance
         o["total_days"] = totalDays;
         o["elapsed_days"] = elapsed;
         o["free_days"] = free;
+        o["skipped"] = skipped;
         o["charged_days"] = charged;
         o["due"] = Nv(due);
         o["paid"] = Nv(J.Round2(paid));

@@ -387,27 +387,45 @@ public sealed class RentalService
     }
 
     // Start a new month from the previous one: same cars/renters/rates, and recurring expenses with their amounts.
+    // Rows that only hold a car (AddTemplate, AddCarsToYear) are filled in instead of added again.
     public object CopyFromPrevious(double year, double month)
     {
         double py = month == 1 ? year - 1 : year, pm = month == 1 ? 12 : month - 1;
-        var has = _db.Get("SELECT (SELECT COUNT(*) FROM income_rows WHERE year=? AND month=?) + (SELECT COUNT(*) FROM expense_rows WHERE year=? AND month=?) AS n",
-            Js.Bind(year), Js.Bind(month), Js.Bind(year), Js.Bind(month))!.Val("n");
-        if (J.Truthy(has)) throw new Exception("เดือนนี้มีข้อมูลแล้ว คัดลอกได้เฉพาะเดือนที่ว่าง");
         var days = DaysIn(year, month);
         return _db.Tx(() =>
         {
+            // blank = a car and nothing typed yet
+            List<Row> blankInc = [], blankExp = [];
+
+            foreach (var r in _db.All("SELECT * FROM income_rows r WHERE year=? AND month=? AND NOT EXISTS (SELECT 1 FROM income_cells c WHERE c.row_id = r.id)", Js.Bind(year), Js.Bind(month)))
+                if (r.Val("car_id") is not null && r.Val("customer_id") is null && r.Str("renter_name") + r.Str("deposit") + r.Str("note") == "") blankInc.Add(r);
+            foreach (var r in _db.All("SELECT * FROM expense_rows r WHERE year=? AND month=? AND recurring = 1 AND NOT EXISTS (SELECT 1 FROM expense_cells c WHERE c.row_id = r.id)", Js.Bind(year), Js.Bind(month)))
+                if (r.Val("car_id") is not null && r.Str("note") == "") blankExp.Add(r);
+            var rows = _db.ScalarLong("SELECT (SELECT COUNT(*) FROM income_rows WHERE year=? AND month=?) + (SELECT COUNT(*) FROM expense_rows WHERE year=? AND month=?)", Js.Bind(year), Js.Bind(month), Js.Bind(year), Js.Bind(month));
+            if (rows > blankInc.Count + blankExp.Count) throw new Exception("เดือนนี้มีข้อมูลแล้ว คัดลอกได้เฉพาะเดือนที่ว่าง หรือมีแต่รายชื่อรถ");
+            Row? Take(List<Row> blank, Func<Row, bool> same) { var hit = blank.FirstOrDefault(same); if (hit is not null) blank.Remove(hit); return hit; }
+
             var inc = _db.All("SELECT * FROM income_rows WHERE year=? AND month=? ORDER BY sort, id", Js.Bind(py), Js.Bind(pm));
             foreach (var r in inc)
-                _db.Run("INSERT INTO income_rows (year, month, car_id, customer_id, renter_name, rate, deposit, note, sort) VALUES (?,?,?,?,?,?,?,?,?)",
+                if (Take(blankInc, b => r.LongN("car_id") is long car && b.LongN("car_id") == car) is { } b)
+                    _db.Run("UPDATE income_rows SET customer_id = ?, renter_name = ?, rate = ?, deposit = ?, sort = ? WHERE id = ?",
+                        r.Val("customer_id"), r.Val("renter_name"), r.Val("rate"), r.Val("deposit"), r.Val("sort"), b.Val("id"));
+                else _db.Run("INSERT INTO income_rows (year, month, car_id, customer_id, renter_name, rate, deposit, note, sort) VALUES (?,?,?,?,?,?,?,?,?)",
                     Js.Bind(year), Js.Bind(month), r.Val("car_id"), r.Val("customer_id"), r.Val("renter_name"), r.Val("rate"), r.Val("deposit"), "", r.Val("sort"));
             var exp = _db.All("SELECT * FROM expense_rows WHERE year=? AND month=? AND recurring = 1 ORDER BY sort, id", Js.Bind(py), Js.Bind(pm));
             foreach (var r in exp)
             {
-                var nr = _db.Run("INSERT INTO expense_rows (year, month, car_id, description, recurring, note, sort) VALUES (?,?,?,?,1,?,?)",
-                    Js.Bind(year), Js.Bind(month), r.Val("car_id"), r.Val("description"), "", r.Val("sort"));
+                long id;
+                if (Take(blankExp, b => r.LongN("car_id") is long car && b.LongN("car_id") == car && b.Str("description") == r.Str("description")) is { } b)
+                {
+                    id = b.Long("id");
+                    _db.Run("UPDATE expense_rows SET sort = ? WHERE id = ?", r.Val("sort"), id);
+                }
+                else id = _db.Run("INSERT INTO expense_rows (year, month, car_id, description, recurring, note, sort) VALUES (?,?,?,?,1,?,?)",
+                    Js.Bind(year), Js.Bind(month), r.Val("car_id"), r.Val("description"), "", r.Val("sort")).LastInsertRowid;
                 // days past the end of a shorter month are added up on its last day
                 foreach (var g in _db.All("SELECT * FROM expense_cells WHERE row_id = ? AND amount IS NOT NULL ORDER BY day", r.Val("id")).GroupBy(c => Math.Min(c.Dbl("day"), days)))
-                    _db.Run("INSERT INTO expense_cells (row_id, day, amount) VALUES (?,?,?)", nr.LastInsertRowid, Js.Bind(g.Key), g.Sum(c => c.Dbl("amount")));
+                    _db.Run("INSERT INTO expense_cells (row_id, day, amount) VALUES (?,?,?)", id, Js.Bind(g.Key), g.Sum(c => c.Dbl("amount")));
             }
             return (object)new { income = inc.Count, expense = exp.Count, from = new { year = Js.Out(py), month = Js.Out(pm) } };
         });
@@ -452,6 +470,43 @@ public sealed class RentalService
                 ne++;
             }
             return (object)new { income = ni, expense = ne, from = src is null ? null : new { year = src.Val("year"), month = src.Val("month") } };
+        });
+    }
+
+    /// <summary>
+    /// Every car in use (active, in the order of the car list) gets an income row and its monthly expense row (ค่างวด/ค่าเช่าช่วง) in all
+    /// 12 months. No renters or amounts. Cars that already have the row are skipped, so nothing typed changes and it is safe to run again.
+    /// </summary>
+    public object AddCarsToYear(double year)
+    {
+        var y = Js.Bind(year);
+        return _db.Tx(() =>
+        {
+            var cars = _db.All("SELECT id, cost_type, default_rate FROM cars WHERE active = 1 ORDER BY sort, id");
+            if (cars.Count == 0) throw new Exception("ยังไม่มีรถที่ใช้งาน เพิ่มรถที่หน้า รถ ก่อน");
+            long ni = 0, ne = 0;
+            for (var m = 1; m <= 12; m++)
+            {
+                var inc = _db.All("SELECT car_id FROM income_rows WHERE year = ? AND month = ? AND car_id IS NOT NULL", y, m).Select(r => r.Long("car_id")).ToHashSet();
+                var exp = _db.All("SELECT r.car_id FROM expense_rows r JOIN cars c ON c.id = r.car_id WHERE r.year = ? AND r.month = ? AND (r.recurring = 1 OR r.description = c.cost_type)", y, m).Select(r => r.Long("car_id")).ToHashSet();
+                foreach (var c in cars)
+                {
+                    var id = c.Long("id");
+                    if (!inc.Contains(id))
+                    {
+                        // the rent last used for the car
+                        var rate = _db.Get("SELECT TOP 1 rate FROM income_rows WHERE car_id = ? AND rate IS NOT NULL AND year * 12 + month < ? ORDER BY year DESC, month DESC, id DESC", id, Js.Bind(year * 12 + m))?.Val("rate") ?? c.Val("default_rate");
+                        _db.Run("INSERT INTO income_rows (year, month, car_id, rate, sort) VALUES (?,?,?,?,?)", y, m, id, rate, NextSort("income", year, m));
+                        ni++;
+                    }
+                    if (!exp.Contains(id))
+                    {
+                        _db.Run("INSERT INTO expense_rows (year, month, car_id, description, recurring, sort) VALUES (?,?,?,?,1,?)", y, m, id, c.Str("cost_type"), NextSort("expense", year, m));
+                        ne++;
+                    }
+                }
+            }
+            return (object)new { cars = cars.Count, income = ni, expense = ne };
         });
     }
 
